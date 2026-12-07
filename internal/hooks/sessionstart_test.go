@@ -24,9 +24,10 @@ import (
 // startHarness is a harness whose hooks report this test process as their parent, a process
 // internal/proc can read the start time of, and whose CLAUDE_ENV_FILE is where Claude Code puts
 // it, for session, under the harness's home ((b), `CLAUDE_ENV_FILE`).
-func startHarness(t *testing.T, register bool, session string) harness {
+func startHarness(t *testing.T, register bool, session string,
+	opts ...testenv.Option) harness {
 	t.Helper()
-	h := newHarness(t, register)
+	h := newHarness(t, register, opts...)
 	h.env.ParentPID = os.Getpid()
 	dir := filepath.Join(h.e.Home, ".claude", "session-env", session)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -253,6 +254,20 @@ func checkHolder(t *testing.T, l *pool.Lease, pid int) {
 		t.Errorf("holder = %v, %v; want process %d with its start time", l.HolderPID,
 			l.HolderPIDStart, pid)
 	}
+}
+
+// A pool whose Unity project is in a subfolder of its repository exports that folder in the slot,
+// which is what the Unity CLI must target, rather than the slot itself (A51; #302).
+func TestSessionStartExportsTheProjectInASubfolder(t *testing.T) {
+	h := startHarness(t, true, "session", testenv.InSubfolder())
+	path := filepath.Join(h.e.Repo, ".claude", "worktrees", "slot-1")
+	h.readySlot(t, "slot-1", path)
+	req := h.capture(t, "session-start-resume.json")
+	req.Cwd = path
+	if err := h.start(t, req); err != nil {
+		t.Fatalf("SessionStart: %v, want no error", err)
+	}
+	h.checkExported(t, filepath.Join(path, testenv.Subfolder))
 }
 
 // A slot whose lease has ended still gets the export on resume, and state.json is not written:

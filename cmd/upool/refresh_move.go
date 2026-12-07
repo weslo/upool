@@ -90,7 +90,7 @@ func (m mover) moveReady(ctx context.Context, r *refreshReport) (int, error) {
 		if !forward {
 			continue // a slot is moved only forward (A41)
 		}
-		live, err := editors.LiveIn(m.inv.checker(), s.Path)
+		live, err := editors.LiveIn(m.inv.checker(), p.ProjectDir(s.Path))
 		if err != nil {
 			return tried, err
 		}
@@ -154,7 +154,7 @@ func (m mover) move(ctx context.Context, s pool.Slot) (movedSlot, bool, error) {
 	var note string
 	err = m.inv.timer.Step("move", s.Name, func() error {
 		var err error
-		changed, note, err = m.keys.Around(ctx, s.Path, func() error {
+		changed, note, err = m.keys.Around(ctx, m.rp.pool.ProjectDir(s.Path), func() error {
 			return m.g.CheckoutDetach(ctx, s.Path, m.commit)
 		})
 		return err
@@ -277,7 +277,7 @@ func (m mover) setReimportPending(ctx context.Context, name string) error {
 // a warning: only its owner's death returns it, as parked ((f) transition 22).
 func (m mover) finish(ctx context.Context, s pool.Slot, moved movedSlot) (movedSlot, bool,
 	error) {
-	if _, err := pool.RevertNoise(ctx, m.g, s.Path); err != nil {
+	if _, err := pool.RevertNoise(ctx, m.g, s.Path, m.rp.pool.Project); err != nil {
 		return movedSlot{}, false, err
 	}
 	dirty, err := pool.Dirty(ctx, m.g, s.Path)

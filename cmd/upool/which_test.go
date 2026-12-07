@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -290,7 +291,8 @@ func TestWhichReportsAPoolItCannotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(w.home, ".upool", "pools", registry.Key(canonical), "state.json")
-	if err := os.WriteFile(file, []byte(`{"schema_version":4}`), 0o600); err != nil {
+	newer := fmt.Sprintf(`{"schema_version":%d}`, pool.SchemaVersion+1)
+	if err := os.WriteFile(file, []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := w.which(t, w.path("slot-1"), "--json")

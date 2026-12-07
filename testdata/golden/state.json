@@ -1,7 +1,8 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "repo": "${repo}",
   "base": "main",
+  "project": "Game",
   "slots": [
     {
       "name": "slot-1",

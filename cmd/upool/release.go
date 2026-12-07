@@ -113,12 +113,12 @@ func release(inv *invocation, ifLeaseID string, force bool) (any, []string, erro
 		return nil, warnings, err
 	}
 	_ = inv.timer.Step("verify", "", func() error { // verifySlot fails nothing (A34)
-		warnings = append(warnings, verifySlot(ctx, inv, s)...)
+		warnings = append(warnings, verifySlot(ctx, inv, rp.pool, s)...)
 		return nil
 	})
 	var dirty []string
 	err = inv.timer.Step("status", "", func() error {
-		if _, err := pool.RevertNoise(ctx, g, s.Path); err != nil {
+		if _, err := pool.RevertNoise(ctx, g, s.Path, rp.pool.Project); err != nil {
 			return err
 		}
 		var err error
@@ -136,7 +136,7 @@ func release(inv *invocation, ifLeaseID string, force bool) (any, []string, erro
 		var note string
 		err := inv.timer.Step("reset", "", func() error {
 			var err error
-			changed, note, err = keys.Around(ctx, s.Path, func() error {
+			changed, note, err = keys.Around(ctx, rp.pool.ProjectDir(s.Path), func() error {
 				return pool.ResetToBase(ctx, g, s.Path, rp.pool.Base)
 			})
 			return err
@@ -192,7 +192,7 @@ func releaseEditor(ctx context.Context, inv *invocation, rp registeredPool,
 	if err != nil {
 		return nil, nil, err
 	}
-	key, err := paths.Key(s.Path)
+	key, err := paths.Key(rp.pool.ProjectDir(s.Path))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -231,14 +231,16 @@ func releaseEditor(ctx context.Context, inv *invocation, rp registeredPool,
 	return &r, warnings, nil
 }
 
-// verifySlot runs `unity projects verify --strict` on the slot before release resets or parks it,
+// verifySlot runs `unity projects verify --strict` on the slot's Unity project, in p, before
+// release resets or parks it,
 // as the GUID rule asks (docs/design.md, "Lanes: scripts in parallel, scenes one at a time,
 // `.meta` never regenerated"), and returns a failure as warnings: the failure, then each finding
 // with its hint. The slot is released whatever verify says (A34): a clean slot's committed work
 // stays on its branch, and a dirty slot is parked anyway. Without unity on PATH it verifies nothing
 // and says nothing, as the cache key comparison does; doctor reports the missing CLI.
-func verifySlot(ctx context.Context, inv *invocation, s pool.Slot) []string {
-	findings, err := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}.Verify(ctx, s.Path)
+func verifySlot(ctx context.Context, inv *invocation, p pool.Pool, s pool.Slot) []string {
+	findings, err := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}.Verify(ctx,
+		p.ProjectDir(s.Path))
 	if err == nil || errors.Is(err, unity.ErrNoUnity) {
 		return nil
 	}

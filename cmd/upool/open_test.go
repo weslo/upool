@@ -187,7 +187,7 @@ var (
 // probeArgs are the settle probe's arguments after `unity` (#282).
 var probeArgs = []string{"command", "eval", unity.SettleProbe, "--format", "json"}
 
-// checkOpenCalls fails the test unless u's calls are `unity open` on slot-1, with
+// checkOpenCalls fails the test unless u's calls are `unity open` on slot-1's Unity project, with
 // `--args "-automated"`, or `--args "-batchmode -automated"` when headless (A33, as amended by
 // #279), then, when status, `unity status --until-ready` with timeout, each targeting slot-1.
 // Then come probes settle probes, `unity command eval` of unity.SettleProbe, targeting slot-1 too
@@ -195,7 +195,7 @@ var probeArgs = []string{"command", "eval", unity.SettleProbe, "--format", "json
 func checkOpenCalls(t *testing.T, p harnessPool, u *fake.Unity, headless, status bool,
 	timeout string, probes int) {
 	t.Helper()
-	slot := p.slot("slot-1")
+	slot := p.slotProject("slot-1")
 	editorArgs := "-automated"
 	if headless {
 		editorArgs = "-batchmode -automated"

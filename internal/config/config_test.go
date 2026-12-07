@@ -678,3 +678,62 @@ func TestWriteRepoFileRefusesARelativeRepository(t *testing.T) {
 		t.Errorf("WriteRepoFile(project) = %v, %v, want false and an error", written, err)
 	}
 }
+
+// project is the repo file's alone: it is read from .upool, cleaned, and defaults to "", the
+// repository's root (#302).
+func TestProjectComesFromTheRepoFileAlone(t *testing.T) {
+	home, repo := tempDir(t), tempDir(t)
+	c := load(t, Inputs{Home: home, Repo: repo})
+	if c.Project != (Setting[string]{"", Default}) {
+		t.Errorf("project with no .upool = %+v, want \"\" by default", c.Project)
+	}
+	writeRepo(t, repo, "ready = 1\nproject = \"./Game/\"\n")
+	c = load(t, Inputs{Home: home, Repo: repo,
+		Getenv: env(map[string]string{"UPOOL_PROJECT": "Other"})})
+	if c.Project != (Setting[string]{"Game", Repo}) {
+		t.Errorf("project = %+v, want \"Game\" from the repo file, UPOOL_PROJECT ignored",
+			c.Project)
+	}
+}
+
+func TestProjectIsRefusedEverywhereButTheRepoFile(t *testing.T) {
+	home := tempDir(t)
+	writeUser(t, home, "project = \"Game\"\n")
+	err := loadErr(t, Inputs{Home: home})
+	if msg := err.Error(); !strings.HasPrefix(msg, userShown+": ") ||
+		!strings.Contains(msg, `"project"`) || !strings.Contains(msg, ".upool") {
+		t.Errorf("Load error = %q, want one naming %s, \"project\" and .upool", msg, userShown)
+	}
+	err = loadErr(t, Inputs{Home: tempDir(t), Flags: map[string]string{"project": "Game"}})
+	if want := `flag for unknown key "project"`; err.Error() != want {
+		t.Errorf("Load error = %q, want %q", err, want)
+	}
+}
+
+func TestBadProjectNamesTheRepoFile(t *testing.T) {
+	for _, doc := range []string{"project = \"/Game\"\n", "project = \"../Game\"\n",
+		"project = 1\n"} {
+		repo := tempDir(t)
+		writeRepo(t, repo, doc)
+		err := loadErr(t, Inputs{Home: tempDir(t), Repo: repo})
+		if !strings.Contains(err.Error(), RepoPath(repo)+": ") {
+			t.Errorf("Load of %q: error = %q, want one naming %s", doc, err, RepoPath(repo))
+		}
+	}
+}
+
+func TestCleanProject(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", ".": "", "./": "", "Game": "Game", "./Game/": "Game", "Game//Unity": "Game/Unity",
+		"a/b/../c": "a/c", "Game/..": "",
+	} {
+		if got, err := CleanProject(in); got != want || err != nil {
+			t.Errorf("CleanProject(%q) = %q, %v, want %q, nil", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"/Game", "..", "../Game", "Game/../..", "./../Game"} {
+		if got, err := CleanProject(in); err == nil {
+			t.Errorf("CleanProject(%q) = %q, nil, want an error", in, got)
+		}
+	}
+}

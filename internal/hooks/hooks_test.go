@@ -159,10 +159,11 @@ type harness struct {
 	stderr *bytes.Buffer
 }
 
-// newHarness makes a harness; with register false the project is not a pool.
-func newHarness(t *testing.T, register bool) harness {
+// newHarness makes a harness on testenv.New(opts...); with register false the project is not a
+// pool, and a pool records the environment's project folder (#302).
+func newHarness(t *testing.T, register bool, opts ...testenv.Option) harness {
 	t.Helper()
-	e := testenv.New(t)
+	e := testenv.New(t, opts...)
 	// Off macOS the configuration the pooled branch loads cannot default editor_ram_budget_gb
 	// from the machine's RAM (config.PhysicalMemory).
 	e.Setenv(config.EnvName("editor_ram_budget_gb"), "16")
@@ -177,7 +178,7 @@ func newHarness(t *testing.T, register bool) harness {
 		}
 		h.key = repo.Key
 		err = pool.Update(context.Background(), e.Home, repo.Key, func(p *pool.Pool) error {
-			p.Repo, p.Base = e.Repo, testenv.Base
+			p.Repo, p.Base, p.Project = e.Repo, testenv.Base, e.Project
 			return nil
 		})
 		if err != nil {

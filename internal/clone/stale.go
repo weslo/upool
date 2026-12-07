@@ -30,7 +30,8 @@ import (
 	"github.com/weslo/upool/internal/git"
 )
 
-// The paths the staleness check reads, relative to the seed (docs/contracts.md (g) step 1).
+// The paths the staleness check reads, relative to the seed's Unity project (docs/contracts.md (g)
+// step 1).
 const (
 	// scriptsDir is searched for scripts, `Assets/**/*.cs`.
 	scriptsDir = "Assets"
@@ -113,11 +114,13 @@ func (s Staleness) Reason() string {
 	return ""
 }
 
-// CheckStaleness runs docs/contracts.md (g) step 1 on seed, an absolute path to a checkout: the
-// newest mtime under `Assets/**/*.cs` against the Editor's last compile, the newer of
-// Library/ScriptAssemblies and the build cache's Editor DAG (#144), then
-// `git -C <seed> rev-parse HEAD` and `git -C <seed> status --porcelain` through g. It changes
-// nothing; refreshing a stale seed arrives in M4.
+// CheckStaleness runs docs/contracts.md (g) step 1 on seed, an absolute path to the Unity project
+// in a checkout (pool.ProjectIn), the checkout itself for a project at its root: the newest mtime
+// under `Assets/**/*.cs` against the Editor's last compile, the newer of Library/ScriptAssemblies
+// and the build cache's Editor DAG (#144), then `git -C <seed> rev-parse HEAD` and
+// `git -C <seed> status --porcelain` through g. Git run in a subfolder of a checkout reports the
+// whole checkout, its HEAD and every change in it, so seed_dirty covers the files beside the
+// project too (A51; #302). It changes nothing; a stale seed is the caller's to refresh.
 func CheckStaleness(ctx context.Context, g git.Client, seed string) (Staleness, error) {
 	var s Staleness
 	var err error

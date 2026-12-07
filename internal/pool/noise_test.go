@@ -2,6 +2,7 @@ package pool
 
 import (
 	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -18,58 +19,67 @@ const (
 	capturedAfter  = "    Standalone: APP_UI_EDITOR_ONLY;STEAMWORKS_NET;SENTIS_ANALYTICS_ENABLED"
 )
 
-// noiseEnv is a testenv repository and a git client for it.
-func noiseEnv(t *testing.T) (*testenv.Env, git.Client) {
+// noiseEnv is a testenv repository, made with opts, and a git client for it.
+func noiseEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, git.Client) {
 	t.Helper()
-	e := testenv.New(t)
+	e := testenv.New(t, opts...)
 	return e, git.Client{Runner: git.Exec{}, Env: e.Environ()}
 }
 
 // editSettings replaces old with new in e's ProjectSettings.asset, which must contain it.
 func editSettings(t *testing.T, e *testenv.Env, old, new string) {
 	t.Helper()
-	doc := readRepoFile(t, e, SettingsAsset)
+	doc := readProjectFile(t, e, SettingsAsset)
 	if !strings.Contains(doc, old) {
 		t.Fatalf("%s has no %q", SettingsAsset, old)
 	}
-	e.WriteFile(SettingsAsset, strings.Replace(doc, old, new, 1))
+	e.WriteFile(path.Join(e.Project, SettingsAsset), strings.Replace(doc, old, new, 1))
 }
 
-// readRepoFile returns name, relative to e's repository.
-func readRepoFile(t *testing.T, e *testenv.Env, name string) string {
+// readProjectFile returns name, relative to e's Unity project.
+func readProjectFile(t *testing.T, e *testenv.Env, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(e.Path(name))
+	b, err := os.ReadFile(e.ProjectPath(name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
 }
 
+// The reorder is noise in the Unity project wherever it is: at the repository's root or in the
+// subfolder .upool's project names (#302).
 func TestNoiseIsTheCapturedReorderAndIsReverted(t *testing.T) {
-	e, g := noiseEnv(t)
-	committed := readRepoFile(t, e, SettingsAsset)
-	editSettings(t, e, capturedBefore, capturedAfter)
-	diff := e.Git("diff", "-U0", "--", SettingsAsset)
-	if !strings.Contains(diff, "\n-"+capturedBefore+"\n+"+capturedAfter) {
-		t.Fatalf("git diff =\n%s\nwant the capture's two lines", diff)
-	}
+	for name, opts := range map[string][]testenv.Option{
+		"at the root":    nil,
+		"in a subfolder": {testenv.InSubfolder()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, g := noiseEnv(t, opts...)
+			committed := readProjectFile(t, e, SettingsAsset)
+			editSettings(t, e, capturedBefore, capturedAfter)
+			diff := e.Git("diff", "-U0", "--", path.Join(e.Project, SettingsAsset))
+			if !strings.Contains(diff, "\n-"+capturedBefore+"\n+"+capturedAfter) {
+				t.Fatalf("git diff =\n%s\nwant the capture's two lines", diff)
+			}
 
-	noise, err := Noise(t.Context(), g, e.Repo)
-	if err != nil || !noise {
-		t.Fatalf("Noise = %v, %v, want true", noise, err)
-	}
-	reverted, err := RevertNoise(t.Context(), g, e.Repo)
-	if err != nil || !reverted {
-		t.Fatalf("RevertNoise = %v, %v, want true", reverted, err)
-	}
-	if got := readRepoFile(t, e, SettingsAsset); got != committed {
-		t.Errorf("%s =\n%s\nwant it as committed:\n%s", SettingsAsset, got, committed)
-	}
-	if status := e.Git("status", "--porcelain"); status != "" {
-		t.Errorf("status = %q, want nothing", status)
-	}
-	if noise, err := Noise(t.Context(), g, e.Repo); err != nil || noise {
-		t.Errorf("Noise after the revert = %v, %v, want false", noise, err)
+			noise, err := Noise(t.Context(), g, e.Repo, e.Project)
+			if err != nil || !noise {
+				t.Fatalf("Noise = %v, %v, want true", noise, err)
+			}
+			reverted, err := RevertNoise(t.Context(), g, e.Repo, e.Project)
+			if err != nil || !reverted {
+				t.Fatalf("RevertNoise = %v, %v, want true", reverted, err)
+			}
+			if got := readProjectFile(t, e, SettingsAsset); got != committed {
+				t.Errorf("%s =\n%s\nwant it as committed:\n%s", SettingsAsset, got, committed)
+			}
+			if status := e.Git("status", "--porcelain"); status != "" {
+				t.Errorf("status = %q, want nothing", status)
+			}
+			if noise, err := Noise(t.Context(), g, e.Repo, e.Project); err != nil || noise {
+				t.Errorf("Noise after the revert = %v, %v, want false", noise, err)
+			}
+		})
 	}
 }
 
@@ -79,7 +89,7 @@ func TestNoiseIsNotAnyOtherChange(t *testing.T) {
 		editSettings(t, e, capturedBefore, capturedAfter)
 	}
 	editScript := func(t *testing.T, e *testenv.Env) {
-		e.WriteFile(testenv.GameScript, readRepoFile(t, e, testenv.GameScript)+"// edited\n")
+		e.WriteFile(testenv.GameScript, readProjectFile(t, e, testenv.GameScript)+"// edited\n")
 	}
 	tests := []struct {
 		name   string
@@ -125,15 +135,16 @@ func TestNoiseIsNotAnyOtherChange(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e, g := noiseEnv(t)
 			tt.change(t, e)
-			settings, status := readRepoFile(t, e, SettingsAsset), e.Git("status", "--porcelain")
+			settings, status := readProjectFile(t, e, SettingsAsset), e.Git("status", "--porcelain")
 
-			if noise, err := Noise(t.Context(), g, e.Repo); err != nil || noise {
+			if noise, err := Noise(t.Context(), g, e.Repo, e.Project); err != nil || noise {
 				t.Errorf("Noise = %v, %v, want false", noise, err)
 			}
-			if reverted, err := RevertNoise(t.Context(), g, e.Repo); err != nil || reverted {
+			if reverted, err := RevertNoise(t.Context(), g, e.Repo, e.Project); err != nil ||
+				reverted {
 				t.Errorf("RevertNoise = %v, %v, want false", reverted, err)
 			}
-			if got := readRepoFile(t, e, SettingsAsset); got != settings {
+			if got := readProjectFile(t, e, SettingsAsset); got != settings {
 				t.Errorf("%s = %q, want it unchanged: %q", SettingsAsset, got, settings)
 			}
 			if got := e.Git("status", "--porcelain"); got != status {

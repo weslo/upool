@@ -28,8 +28,9 @@ import (
 // schema_version is refused, and one with a lower version is written at this one (A7). Version 2
 // adds the lease's session_id (A46; #244), which a version-1 document lacks and reads as null.
 // Version 3 adds the slot's unconfirmed_expiries (A50; #192), which an earlier document lacks and
-// reads as 0.
-const SchemaVersion = 3
+// reads as 0. Version 4 adds the pool's project (A51; #302), which an earlier document lacks and
+// reads as "", the repository's root.
+const SchemaVersion = 4
 
 // State is a slot's lifecycle state, one of the states in docs/contracts.md (f).
 type State string
@@ -62,12 +63,35 @@ type Pool struct {
 	// Repo is the main checkout's absolute path.
 	Repo string `json:"repo"`
 	// Base is the git ref slots are cloned at and reset to (A17).
-	Base  string `json:"base"`
-	Slots []Slot `json:"slots"`
+	Base string `json:"base"`
+	// Project is the Unity project's folder in the repository, slash-separated and relative to
+	// its root, as .upool gives it and config.CleanProject cleans it, and "" for a project at the
+	// root (A51; #302). ProjectDir finds it in a checkout.
+	Project string `json:"project"`
+	Slots   []Slot `json:"slots"`
 	// AgentWorktrees are the subagent worktrees the create hook made, which are not slots.
 	AgentWorktrees []AgentWorktree `json:"agent_worktrees"`
 	// RefreshJob is the one detached top-up job, or nil when none has been recorded.
 	RefreshJob *RefreshJob `json:"refresh_job"`
+}
+
+// ProjectDir returns the Unity project in dir, a checkout of the pool's repository: the main
+// checkout or a slot (ProjectIn).
+func (p Pool) ProjectDir(dir string) string {
+	return ProjectIn(dir, p.Project)
+}
+
+// ProjectIn returns the Unity project in dir, a checkout of a repository whose project is in
+// project, as Pool.Project gives it: dir itself for a project at the root, and otherwise dir joined
+// with project. Everything Unity reads or writes is under it: the Library, Temp, the instance
+// files, ProjectSettings and the Editor's own project path, which UNITY_PROJECT_PATH names. Git
+// still runs in dir, the checkout's root, as do `git clean -fd` and the slot's lease, and the
+// agent files and .claude/worktrees stay there, where Claude Code looks for them (A51; #302).
+func ProjectIn(dir, project string) string {
+	if project == "" {
+		return dir
+	}
+	return filepath.Join(dir, filepath.FromSlash(project))
 }
 
 // Slot is one slot, <repo>/.claude/worktrees/slot-N.

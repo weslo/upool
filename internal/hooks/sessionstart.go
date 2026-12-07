@@ -21,7 +21,8 @@ import (
 const SourceStartup = "startup"
 
 // projectPathVar is the variable the session-start hook exports for a session in a slot, the one
-// the Unity CLI targets by (docs/contracts.md (b) and (c)).
+// the Unity CLI targets by (docs/contracts.md (b) and (c)): the slot's Unity project, the slot
+// itself unless the pool's project is in a subfolder (pool.ProjectIn; A51).
 const projectPathVar = "UNITY_PROJECT_PATH"
 
 // SessionStart handles a SessionStart request. For a session in a slot, found by its session_id
@@ -76,7 +77,7 @@ func SessionStart(ctx context.Context, env Env, req Request) (string, error) {
 	} else if err := recordHolder(ctx, env, ref); err != nil {
 		errs = append(errs, err)
 	}
-	if err := exportProjectPath(env.EnvFile, ref.slot.Path); err != nil {
+	if err := exportProjectPath(env.EnvFile, ref.pool.ProjectDir(ref.slot.Path)); err != nil {
 		errs = append(errs, err)
 	}
 	// After the confirm, whose deferred reset may just have detached the slot at base.
@@ -143,15 +144,15 @@ func recordHolder(ctx context.Context, env Env, ref slotRef) error {
 	})
 }
 
-// exportProjectPath appends `export UNITY_PROJECT_PATH=<slot>`, the path quoted for the shell, to
-// file, the one CLAUDE_ENV_FILE names, whose lines reach the session's Bash tool
+// exportProjectPath appends `export UNITY_PROJECT_PATH=<project>`, the slot's Unity project quoted
+// for the shell, to file, the one CLAUDE_ENV_FILE names, whose lines reach the session's Bash tool
 // (docs/contracts.md (b), `CLAUDE_ENV_FILE`). A file that already holds the line is left as it
-// is, so a hook run again for the same session, as compact runs it, exports the slot once.
-func exportProjectPath(file, slot string) error {
+// is, so a hook run again for the same session, as compact runs it, exports the project once.
+func exportProjectPath(file, project string) error {
 	if file == "" {
 		return fmt.Errorf("CLAUDE_ENV_FILE is not set, so %s was not exported", projectPathVar)
 	}
-	line := "export " + projectPathVar + "=" + shellQuote(slot)
+	line := "export " + projectPathVar + "=" + shellQuote(project)
 	old, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("reading %s: %w", file, err)

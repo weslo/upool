@@ -2,20 +2,28 @@ package pool
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/weslo/upool/internal/git"
 )
 
-// SettingsAsset is the one file define-order noise can be in, relative to a slot.
+// SettingsAsset is the one file define-order noise can be in, relative to the Unity project.
 const SettingsAsset = "ProjectSettings/ProjectSettings.asset"
+
+// settingsAsset returns SettingsAsset relative to the checkout's root, as `git status` reports it,
+// for a pool whose Unity project is in project (Pool.Project).
+func settingsAsset(project string) string {
+	return path.Join(project, SettingsAsset)
+}
 
 // definesKey is the line, after its indentation, that opens the scriptingDefineSymbols mapping:
 // one entry per platform below it, each `<platform>: <symbols separated by ;>`.
 const definesKey = "scriptingDefineSymbols:"
 
-// Noise reports whether the worktree at dir holds nothing but define-order noise: the one kind of
+// Noise reports whether the worktree at dir, whose Unity project is in project (Pool.Project),
+// holds nothing but define-order noise: the one kind of
 // tracked churn that release reverts rather than parking the slot (docs/design.md, "Slot
 // lifecycle: seed only from a Library current at HEAD, refresh on handout, reset without `-x`",
 // two kinds of churn; spike §8 D.3; spike §9 G). It does, and the slot is then clean once it is
@@ -24,29 +32,31 @@ const definesKey = "scriptingDefineSymbols:"
 // changed is an entry of its scriptingDefineSymbols mapping; and each platform's symbols are the
 // same, in another order (testdata/captures/git/projectsettings-define-reorder.diff). Anything
 // else, in that file or another, is not noise.
-func Noise(ctx context.Context, g git.Client, dir string) (bool, error) {
+func Noise(ctx context.Context, g git.Client, dir, project string) (bool, error) {
 	status, err := g.Status(ctx, dir)
 	if err != nil {
 		return false, err
 	}
-	if len(status) != 1 || status[0].XY != " M" || status[0].Path != SettingsAsset {
+	asset := settingsAsset(project)
+	if len(status) != 1 || status[0].XY != " M" || status[0].Path != asset {
 		return false, nil
 	}
-	index, worktree, ok, err := g.DiffSides(ctx, dir, SettingsAsset)
+	index, worktree, ok, err := g.DiffSides(ctx, dir, asset)
 	if err != nil || !ok {
 		return false, err
 	}
 	return definesReordered(string(index), string(worktree)), nil
 }
 
-// RevertNoise reverts define-order noise in the worktree at dir by checking SettingsAsset out, and
-// reports whether it did. When Noise is false it changes nothing.
-func RevertNoise(ctx context.Context, g git.Client, dir string) (bool, error) {
-	noise, err := Noise(ctx, g, dir)
+// RevertNoise reverts define-order noise in the worktree at dir, whose Unity project is in project,
+// by checking SettingsAsset out, and reports whether it did. When Noise is false it changes
+// nothing.
+func RevertNoise(ctx context.Context, g git.Client, dir, project string) (bool, error) {
+	noise, err := Noise(ctx, g, dir, project)
 	if err != nil || !noise {
 		return false, err
 	}
-	if err := g.CheckoutPath(ctx, dir, SettingsAsset); err != nil {
+	if err := g.CheckoutPath(ctx, dir, settingsAsset(project)); err != nil {
 		return false, err
 	}
 	return true, nil

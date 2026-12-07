@@ -26,11 +26,16 @@ const worktreesDir = ".claude/worktrees"
 // slotPrefix is the prefix of every slot's name, slot-N.
 const slotPrefix = "slot-"
 
-// excluded are the top-level entries step 4 does not copy, exactly: what Unity regenerates, the
-// seed's own git directory, and, through copyAgentDir, .claude/worktrees (docs/contracts.md (g),
-// the exclusion list).
-var excluded = map[string]bool{".git": true, "Temp": true, "Logs": true, "obj": true,
-	"Builds": true}
+// rootExcluded are the entries at the checkout's top level that step 4 does not copy, and
+// projectExcluded those in the Unity project, exactly: the seed's own git directory, then what
+// Unity regenerates; .claude/worktrees is the other, through copyAgentDir (docs/contracts.md (g),
+// the exclusion list). For a project at the root both apply at the top level. For one in a
+// subfolder, what Unity regenerates is skipped in the project alone, so that a folder of the
+// repository's own at the root, such as a Builds of CI scripts, is copied (A51; #302).
+var (
+	rootExcluded    = map[string]bool{".git": true}
+	projectExcluded = map[string]bool{"Temp": true, "Logs": true, "obj": true, "Builds": true}
+)
 
 // agentDir is the top-level entry copied without its worktrees child, which holds the slot being
 // made and every other slot.
@@ -59,8 +64,9 @@ var leftoverFiles = []string{"Library/ProtocolInstance.json", "Temp/UnityLockfil
 // name was Unity (A45).
 const unityProcess = "Unity"
 
-// EditorOpen says why a Unity Editor has the checkout at dir open, by procs, and is "" when none
-// does: a seed, a slot prune would remove, or a checkout init would pool, with one has a live
+// EditorOpen says why a Unity Editor has the Unity project at dir open, by procs, and is "" when
+// none does: dir is the project in a checkout (pool.ProjectIn), and a seed, a slot prune would
+// remove, or a checkout init would pool, with an Editor open on its project has a live
 // Library ((g) step 0; docs/design.md, "Slot lifecycle": the tool never prunes inside a live
 // Library). An Editor has it open when its Library/EditorInstance.json names a process that is
 // running and is a Unity Editor (A45; #243), or when procs.EditorsAt finds one that has dir as its
@@ -86,7 +92,7 @@ func EditorOpen(dir string, procs proc.Checker) (string, error) {
 	return "", nil
 }
 
-// instanceFile says why the checkout at dir is open by its Library/EditorInstance.json, which
+// instanceFile says why the project at dir is open by its Library/EditorInstance.json, which
 // names a process that is running and is a Unity Editor, by procs, and is "" otherwise
 // (EditorOpen).
 func instanceFile(dir string, procs proc.Checker) (string, error) {
@@ -131,14 +137,14 @@ func instancePID(file string) (int, bool) {
 	return instance.PID, true
 }
 
-// ClearInstanceFiles removes, from the checkout at dir, the files an Editor upool launched left
-// there when it was closed with --force, which terminates an Editor the CLI cannot close (A40):
-// Library/EditorInstance.json when it names one of pids, the processes of that Editor, and then
-// leftoverFiles. Its callers have seen the Editor's processes gone and `unity status` list no
-// instance for dir, the rule doctor --fix keeps for a slot's Temp/ (docs/design.md, "Editors:
-// budget by RAM, serialize cold imports as a courtesy, target by variable and by path": crash
-// recovery; A45; #243). A file naming another process is no leftover of
-// that Editor's, and nothing is removed for it. It returns what it removed, relative to dir.
+// ClearInstanceFiles removes, from the Unity project at dir (pool.ProjectIn), the files an Editor
+// upool launched left there when it was closed with --force, which terminates an Editor the CLI
+// cannot close (A40): Library/EditorInstance.json when it names one of pids, the processes of that
+// Editor, and then leftoverFiles. Its callers have seen the Editor's processes gone and `unity
+// status` list no instance for dir, the rule doctor --fix keeps for a slot's Temp/ (docs/design.md,
+// "Editors: budget by RAM, serialize cold imports as a courtesy, target by variable and by path":
+// crash recovery; A45; #243). A file naming another process is no leftover of that Editor's, and
+// nothing is removed for it. It returns what it removed, relative to dir.
 func ClearInstanceFiles(dir string, pids []int) ([]string, error) {
 	pid, ok := instancePID(filepath.Join(dir, filepath.FromSlash(editorInstanceFile)))
 	if !ok || !slices.Contains(pids, pid) {
@@ -204,35 +210,42 @@ var ErrPoolFull = errors.New("the pool is at max_slots")
 // so once the process exits the slot is recovered by state, as a dead owner's is ((f)
 // transition 21).
 func (r Recipe) Clone(ctx context.Context, home, key, seed string) (pool.Slot, error) {
-	// Step 1, which also gives the seed_head and seed_dirty that the slot records.
-	s, err := CheckStaleness(ctx, r.Git, seed)
+	p, err := pool.Load(home, key)
+	if err != nil {
+		return pool.Slot{}, err
+	}
+	// Step 1, on the seed's Unity project, which also gives the seed_head and seed_dirty that the
+	// slot records.
+	project := p.ProjectDir(seed)
+	s, err := CheckStaleness(ctx, r.Git, project)
 	if err != nil {
 		return pool.Slot{}, err
 	}
 	if s.Stale() && r.Refresher == nil {
-		return pool.Slot{}, fmt.Errorf("the Library in %s is stale: %s", seed, s.Reason())
+		return pool.Slot{}, fmt.Errorf("the Library in %s is stale: %s", project, s.Reason())
 	}
 	if s.Stale() {
-		warnings, err := r.Refresher.Refresh(ctx, seed, false)
+		warnings, err := r.Refresher.Refresh(ctx, project, false)
 		for _, w := range warnings {
 			r.warn(w)
 		}
 		if err != nil {
-			return pool.Slot{}, fmt.Errorf("refreshing the stale Library in %s: %w", seed, err)
+			return pool.Slot{}, fmt.Errorf("refreshing the stale Library in %s: %w", project,
+				err)
 		}
-		if s, err = CheckStaleness(ctx, r.Git, seed); err != nil {
+		if s, err = CheckStaleness(ctx, r.Git, project); err != nil {
 			return pool.Slot{}, err
 		}
 		if s.Stale() {
 			return pool.Slot{}, fmt.Errorf("the Library in %s is still stale after its refresh: "+
-				"%s", seed, s.Reason())
+				"%s", project, s.Reason())
 		}
 	}
 	slot, repo, base, err := r.reserve(ctx, home, key)
 	if err != nil {
 		return pool.Slot{}, err
 	}
-	pending, err := r.build(ctx, seed, s, repo, base, slot.Path)
+	pending, err := r.build(ctx, seed, s, repo, base, p.Project, slot.Path)
 	if err != nil {
 		return pool.Slot{}, fmt.Errorf("cloning %s into %s: %w", slot.Name, slot.Path, err)
 	}
@@ -311,23 +324,24 @@ func nextName(slots []pool.Slot, onDisk func(name string) bool) string {
 }
 
 // build is steps 3 to 8, with the lock dropped: it registers the worktree at slot, copies the seed
-// into it, strips the Editor's instance files, rebuilds the index, moves the slot to base and
-// checks the result.
-func (r Recipe) build(ctx context.Context, seed string, s Staleness, repo, base,
+// into it, strips the Editor's instance files from its Unity project, in project (pool.ProjectIn),
+// rebuilds the index, moves the slot to base and checks the result.
+func (r Recipe) build(ctx context.Context, seed string, s Staleness, repo, base, project,
 	slot string) (reimportPending bool, err error) {
 	if err := r.Git.WorktreeAdd(ctx, repo, slot, s.Head); err != nil { // 3
 		return false, err
 	}
-	if err := r.copySeed(ctx, seed, slot); err != nil { // 4
+	if err := r.copySeed(ctx, seed, slot, project); err != nil { // 4
 		return false, err
 	}
-	if err := strip(slot); err != nil { // 5
+	if err := strip(pool.ProjectIn(slot, project)); err != nil { // 5
 		return false, err
 	}
 	if err := r.Git.Reset(ctx, slot); err != nil { // 6
 		return false, err
 	}
-	pending, note, err := r.Keys.Around(ctx, slot, func() error { // 7, with A20's comparison
+	keyed := pool.ProjectIn(slot, project)
+	pending, note, err := r.Keys.Around(ctx, keyed, func() error { // 7, with A20's comparison
 		return r.moveToBase(ctx, slot, base, s.Dirty)
 	})
 	if err != nil {
@@ -347,22 +361,37 @@ func (r Recipe) warn(line string) {
 }
 
 // copySeed is step 4: `cp -cR` of each top-level entry of seed into slot, except the excluded
-// ones, and .claude without its worktrees child.
-func (r Recipe) copySeed(ctx context.Context, seed, slot string) error {
-	entries, err := os.ReadDir(seed)
+// ones, and .claude without its worktrees child. For a Unity project in a subfolder, project
+// (pool.ProjectIn), the folders down to it are made in slot rather than copied whole, so that what
+// Unity regenerates is excluded in the project, and everything else at each level is copied
+// (A51; #302).
+func (r Recipe) copySeed(ctx context.Context, seed, slot, project string) error {
+	return r.copyEntries(ctx, seed, slot, project, true)
+}
+
+// copyEntries copies the entries of the directory src into dst, which exists, as copySeed says:
+// top is whether src is the checkout's top level, and project is the Unity project's folder
+// relative to src, "" when src is the project.
+func (r Recipe) copyEntries(ctx context.Context, src, dst, project string, top bool) error {
+	entries, err := os.ReadDir(src)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", seed, err)
+		return fmt.Errorf("reading %s: %w", src, err)
 	}
+	next, below, _ := strings.Cut(project, "/")
 	for _, e := range entries {
 		name := e.Name()
-		if excluded[name] {
+		from, to := filepath.Join(src, name), filepath.Join(dst, name)
+		switch {
+		case top && rootExcluded[name], project == "" && projectExcluded[name]:
 			continue
-		}
-		src, dst := filepath.Join(seed, name), filepath.Join(slot, name)
-		if name == agentDir && e.IsDir() {
-			err = r.copyAgentDir(ctx, src, dst)
-		} else {
-			err = r.Copier.Copy(ctx, src, dst)
+		case top && name == agentDir && e.IsDir():
+			err = r.copyAgentDir(ctx, from, to)
+		case project != "" && name == next && e.IsDir():
+			err = copyDir(from, to, func() error {
+				return r.copyEntries(ctx, from, to, below, false)
+			})
+		default:
+			err = r.Copier.Copy(ctx, from, to)
 		}
 		if err != nil {
 			return err
@@ -371,29 +400,40 @@ func (r Recipe) copySeed(ctx context.Context, seed, slot string) error {
 	return nil
 }
 
-// copyAgentDir copies the directory .claude from src to dst without its worktrees child: it makes
-// dst with src's permissions, copies every other entry, then gives dst src's mtime, as `cp -cR`
-// would have left it. A .claude that is a link rather than a directory is copied whole.
+// copyAgentDir copies the directory .claude from src to dst without its worktrees child. A .claude
+// that is a link rather than a directory is copied whole, by copyEntries.
 func (r Recipe) copyAgentDir(ctx context.Context, src, dst string) error {
-	info, err := os.Stat(src)
-	if err != nil {
-		return fmt.Errorf("checking %s: %w", src, err)
-	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", src, err)
 	}
+	return copyDir(src, dst, func() error {
+		for _, e := range entries {
+			if e.Name() == filepath.Base(worktreesDir) {
+				continue
+			}
+			if err := r.Copier.Copy(ctx, filepath.Join(src, e.Name()),
+				filepath.Join(dst, e.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// copyDir copies the directory src to dst a level at a time: it makes dst with src's permissions,
+// has fill copy into it what it should hold, then gives dst src's mtime, as `cp -cR` would have
+// left it.
+func copyDir(src, dst string, fill func() error) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("checking %s: %w", src, err)
+	}
 	if err := os.Mkdir(dst, info.Mode().Perm()); err != nil {
 		return fmt.Errorf("making %s: %w", dst, err)
 	}
-	for _, e := range entries {
-		if e.Name() == filepath.Base(worktreesDir) {
-			continue
-		}
-		if err := r.Copier.Copy(ctx, filepath.Join(src, e.Name()),
-			filepath.Join(dst, e.Name())); err != nil {
-			return err
-		}
+	if err := fill(); err != nil {
+		return err
 	}
 	if err := os.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
 		return fmt.Errorf("setting the mtime of %s: %w", dst, err)
@@ -401,15 +441,16 @@ func (r Recipe) copyAgentDir(ctx context.Context, src, dst string) error {
 	return nil
 }
 
-// strip is step 5: `rm -f` of the instance files and `rm -rf` of Library/Pipeline in slot.
-func strip(slot string) error {
+// strip is step 5: `rm -f` of the instance files and `rm -rf` of Library/Pipeline in project, the
+// slot's Unity project.
+func strip(project string) error {
 	for _, name := range instanceFiles {
-		file := filepath.Join(slot, filepath.FromSlash(name))
+		file := filepath.Join(project, filepath.FromSlash(name))
 		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing %s: %w", file, err)
 		}
 	}
-	dir := filepath.Join(slot, filepath.FromSlash(pipelineDir))
+	dir := filepath.Join(project, filepath.FromSlash(pipelineDir))
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("removing %s: %w", dir, err)
 	}

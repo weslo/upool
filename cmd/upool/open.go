@@ -147,9 +147,12 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 	}
 	budget := ledger.NewBudget(cfg)
 	procs := inv.checker()
+	// The Editor opens on the slot's Unity project, which the ledger and every Unity CLI call
+	// name, and whose Library holds the import (pool.ProjectIn; A51).
+	project := rp.pool.ProjectDir(s.Path)
 
 	cold := s.ReimportPending
-	if _, err := os.Stat(filepath.Join(s.Path, "Library")); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(project, "Library")); errors.Is(err, os.ErrNotExist) {
 		cold = true
 	}
 	timeout := unity.ReadyTimeout
@@ -159,7 +162,7 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 	var e ledger.Editor
 	err = inv.timer.Step("admit", "", func() error {
 		var err error
-		e, err = admitEditor(ctx, inv, procs, budget, ledger.Editor{Project: s.Path,
+		e, err = admitEditor(ctx, inv, procs, budget, ledger.Editor{Project: project,
 			PID: inv.pid, Mode: mode, OpenedByUpool: true, ColdImport: cold})
 		return err
 	})
@@ -169,7 +172,7 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 	var warnings []string
 	// fail undoes the admission of the Editor recorded under pid, and the kept scene list.
 	fail := func(pid int, err error) (openReport, []string, error) {
-		err = withdrawEditor(ctx, inv, s.Path, pid, err)
+		err = withdrawEditor(ctx, inv, project, pid, err)
 		if mode == modeHeadless {
 			if dropErr := pool.DropSceneList(ctx, inv.home, rp.repo.Key, s.Name); dropErr != nil {
 				err = errors.Join(err, dropErr)
@@ -178,22 +181,22 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 		return openReport{}, warnings, err
 	}
 	if mode == modeHeadless {
-		if err := keepSceneList(ctx, inv.home, rp.repo.Key, s); err != nil {
+		if err := keepSceneList(ctx, inv.home, rp.repo.Key, s.Name, project); err != nil {
 			return fail(inv.pid, err)
 		}
 	}
 
 	client := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}
 	launched := inv.now()
-	pid, warnings, err := client.Launch(ctx, s.Path, mode == modeHeadless)
+	pid, warnings, err := client.Launch(ctx, project, mode == modeHeadless)
 	warnings = slices.DeleteFunc(warnings, unity.NotInHubRegistry)
 	if err == nil {
-		err = ledger.Launched(ctx, inv.home, s.Path, inv.pid, pid)
+		err = ledger.Launched(ctx, inv.home, project, inv.pid, pid)
 	}
 	if err != nil {
 		return fail(inv.pid, err)
 	}
-	if err := client.WaitReady(ctx, procs, s.Path, pid, timeout); err != nil {
+	if err := client.WaitReady(ctx, procs, project, pid, timeout); err != nil {
 		var notReady *unity.NotReadyError
 		if rewarm && errors.As(err, &notReady) {
 			return openReport{Slot: s.Name, Path: s.Path, PID: pid, Mode: mode,
@@ -201,12 +204,12 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 		}
 		return fail(pid, err)
 	}
-	if err := ledger.Ready(ctx, inv.home, s.Path, pid, inv.now()); err != nil {
+	if err := ledger.Ready(ctx, inv.home, project, pid, inv.now()); err != nil {
 		return fail(pid, err)
 	}
 	settled := true
 	if !rewarm {
-		settled, err = client.WaitSettled(ctx, procs, s.Path, pid, launched.Add(timeout), inv.now)
+		settled, err = client.WaitSettled(ctx, procs, project, pid, launched.Add(timeout), inv.now)
 		if err != nil {
 			return fail(pid, err)
 		}
@@ -216,7 +219,7 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 	r := openReport{Slot: s.Name, Path: s.Path, PID: pid, Mode: mode, ColdImport: cold,
 		ChargeGB: e.ChargeGB, Settled: settled}
 	if cold {
-		if err := ledger.EndColdImport(ctx, inv.home, procs, budget, s.Path); err != nil {
+		if err := ledger.EndColdImport(ctx, inv.home, procs, budget, project); err != nil {
 			return openReport{}, warnings, err
 		}
 		r.ChargeGB = budget.EditorCharge(mode, false)
@@ -229,17 +232,18 @@ func openSlotEditor(ctx context.Context, inv *invocation, rp registeredPool, s p
 	return r, warnings, nil
 }
 
-// keepSceneList keeps slot s's Library/LastSceneManagerSetup.txt for the slot's `upool close` to
-// restore, or with no such file drops any copy an earlier session left (A8).
-func keepSceneList(ctx context.Context, home, repoKey string, s pool.Slot) error {
-	data, err := os.ReadFile(filepath.Join(s.Path, "Library", pool.SceneListFile))
+// keepSceneList keeps the Library/LastSceneManagerSetup.txt of the slot named slot, in its Unity
+// project at project, for the slot's `upool close` to restore, or with no such file drops any copy
+// an earlier session left (A8).
+func keepSceneList(ctx context.Context, home, repoKey, slot, project string) error {
+	data, err := os.ReadFile(filepath.Join(project, "Library", pool.SceneListFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return pool.DropSceneList(ctx, home, repoKey, s.Name)
+		return pool.DropSceneList(ctx, home, repoKey, slot)
 	}
 	if err != nil {
 		return err
 	}
-	return pool.SaveSceneList(ctx, home, repoKey, s.Name, data)
+	return pool.SaveSceneList(ctx, home, repoKey, slot, data)
 }
 
 // slotHere finds the slot containing the working directory, which open and close act on, and its
@@ -306,11 +310,12 @@ func admitEditor(ctx context.Context, inv *invocation, procs proc.Checker, b led
 	}
 }
 
-// withdrawEditor takes the Editor open recorded under pid out of the ledger after err, and
-// returns err, with the withdrawal's own error if it failed.
-func withdrawEditor(ctx context.Context, inv *invocation, slot string, pid int, err error) error {
-	if _, werr := ledger.Withdraw(ctx, inv.home, slot, pid); werr != nil {
-		return errors.Join(err, fmt.Errorf("taking the Editor of %s out of %s: %w", slot,
+// withdrawEditor takes the Editor of the Unity project at project, recorded under pid, out of the
+// ledger after err, and returns err, with the withdrawal's own error if it failed.
+func withdrawEditor(ctx context.Context, inv *invocation, project string, pid int,
+	err error) error {
+	if _, werr := ledger.Withdraw(ctx, inv.home, project, pid); werr != nil {
+		return errors.Join(err, fmt.Errorf("taking the Editor of %s out of %s: %w", project,
 			"~/.upool/editors.json", werr))
 	}
 	return err

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,7 +157,8 @@ func doctor(inv *invocation, fix bool) (any, []string, error) {
 
 	g := git.Client{Runner: git.Exec{}, Env: inv.environ()}
 	r := doctorReport{Repo: repo}
-	r.Checks = append(r.Checks, gitignoreCheck(ctx, g, repo), libraryCheck(ctx, g, repo))
+	r.Checks = append(r.Checks, gitignoreCheck(ctx, g, repo),
+		libraryCheck(ctx, g, repo, rp.pool.Project))
 	rec := desktop.Load(inv.home)
 	sd := slotDoctor{g: g, proc: proc.System{}, home: inv.home, key: rp.repo.Key, repo: repo,
 		fix: fix, record: rec, reclaimer: pool.Reclaimer{Git: g, Proc: proc.System{},
@@ -178,9 +180,9 @@ func doctor(inv *invocation, fix bool) (any, []string, error) {
 		leaseCheck(rp.pool.Slots, inv.now(), cfg.AgentTTL.Value))
 	r.Checks = append(r.Checks, hookChecks(inv.home, repo)...)
 	r.Checks = append(r.Checks, versionChecks(ctx, inv)...)
-	r.Checks = append(r.Checks, editorChecks(ctx, inv, repo, rp.pool.Slots, fix)...)
+	r.Checks = append(r.Checks, editorChecks(ctx, inv, repo, rp.pool, fix)...)
 	r.Checks = append(r.Checks, licenceCheck(ctx, inv, repo))
-	r.Checks = append(r.Checks, vcsChecks(ctx, inv, repo)...)
+	r.Checks = append(r.Checks, vcsChecks(ctx, inv, rp.pool.ProjectDir(repo))...)
 	if c, ok := documentsAccessCheck(ctx, inv, repo, createHookUpool(repo)); ok {
 		r.Checks = append(r.Checks, c)
 	}
@@ -217,13 +219,15 @@ func gitignoreCheck(ctx context.Context, g git.Client, repo string) doctorCheck 
 	return doctorCheck{checkGitignore, checkPass, "git ignores .claude/worktrees"}
 }
 
-// libraryCheck checks that git tracks nothing under Library/, which `git clean -fd` keeps only
-// because it is ignored (docs/contracts.md (g), the preconditions), with init's own check.
-func libraryCheck(ctx context.Context, g git.Client, repo string) doctorCheck {
-	if err := checkLibraryUntracked(ctx, g, repo); err != nil {
+// libraryCheck checks that git tracks nothing under the Library/ of the Unity project, in project
+// (pool.ProjectIn), which `git clean -fd` keeps only because it is ignored (docs/contracts.md (g),
+// the preconditions), with init's own check.
+func libraryCheck(ctx context.Context, g git.Client, repo, project string) doctorCheck {
+	if err := checkLibraryUntracked(ctx, g, repo, project); err != nil {
 		return failedCheck(checkLibrary, err)
 	}
-	return doctorCheck{checkLibrary, checkPass, "git tracks nothing under Library/"}
+	return doctorCheck{checkLibrary, checkPass, "git tracks nothing under " +
+		path.Join(project, "Library") + "/"}
 }
 
 // slotDoctor checks a pool's slots and, with fix, repairs those that are safe to repair.

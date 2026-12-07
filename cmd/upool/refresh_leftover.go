@@ -60,7 +60,7 @@ func closeLeftovers(ctx context.Context, inv *invocation, rp registeredPool, g g
 				continue
 			}
 		}
-		e, live, err := liveEditorIn(editors, procs, s.Path)
+		e, live, err := liveEditorIn(editors, procs, p.ProjectDir(s.Path))
 		if err != nil {
 			return done, err
 		}
@@ -106,10 +106,11 @@ func closeLeftovers(ctx context.Context, inv *invocation, rp registeredPool, g g
 	return done, nil
 }
 
-// liveEditorIn returns the Editor the ledger l records with slot open, compared by canonical
-// path, whose process procs finds running, and whether there is one.
-func liveEditorIn(l ledger.Ledger, procs proc.Checker, slot string) (ledger.Editor, bool, error) {
-	key, err := paths.Key(slot)
+// liveEditorIn returns the Editor the ledger l records with project open, a slot's Unity project,
+// compared by canonical path, whose process procs finds running, and whether there is one.
+func liveEditorIn(l ledger.Ledger, procs proc.Checker, project string) (ledger.Editor, bool,
+	error) {
+	key, err := paths.Key(project)
 	if err != nil {
 		return ledger.Editor{}, false, err
 	}
@@ -127,7 +128,7 @@ func liveEditorIn(l ledger.Ledger, procs proc.Checker, slot string) (ledger.Edit
 		}
 		if err != nil {
 			return ledger.Editor{}, false, fmt.Errorf("checking the Editor of %s, process %d: %w",
-				slot, e.PID, err)
+				project, e.PID, err)
 		}
 		return e, true, nil
 	}

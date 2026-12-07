@@ -335,7 +335,7 @@ func WorktreeRemove(ctx context.Context, env Env, req Request) (string, error) {
 	if s.Lease == nil {
 		return "", fmt.Errorf("%s is %s, with no lease to end", s.Name, s.State)
 	}
-	dirty, err := pool.DirtyBesideNoise(ctx, env.Git, s.Path)
+	dirty, err := pool.DirtyBesideNoise(ctx, env.Git, s.Path, ref.pool.Project)
 	if err != nil {
 		return "", fmt.Errorf("checking whether %s is clean: %w", s.Name, err)
 	}
@@ -390,7 +390,14 @@ func removePassThrough(ctx context.Context, env Env, req Request) (string, error
 		env.Log.did(OutcomeGone, "", "")
 		return path, nil // already gone: nothing is left to remove
 	}
-	dirty, err := pool.DirtyBesideNoise(ctx, env.Git, path)
+	// A worktree made from a slot is of the slot's repository, whose Unity project is in the same
+	// folder; any other repository's is taken to be at its root (A51).
+	ref, _, err := sessionSlot(env.Home, "", req.Cwd)
+	if err != nil {
+		return "", err
+	}
+	project := ref.pool.Project
+	dirty, err := pool.DirtyBesideNoise(ctx, env.Git, path, project)
 	if err != nil {
 		return "", fmt.Errorf("checking whether %s is clean: %w", path, err)
 	}
@@ -402,7 +409,7 @@ func removePassThrough(ctx context.Context, env Env, req Request) (string, error
 		env.Log.did(OutcomeKept, "", "")
 		return path, nil
 	}
-	if _, err := pool.RevertNoise(ctx, env.Git, path); err != nil {
+	if _, err := pool.RevertNoise(ctx, env.Git, path, project); err != nil {
 		return "", fmt.Errorf("reverting define-order noise in %s: %w", path, err)
 	}
 	if err := env.Git.WorktreeRemoveClean(ctx, req.Cwd, path); err != nil {

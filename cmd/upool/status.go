@@ -69,6 +69,10 @@ type poolStatus struct {
 	// Editors are the Editors the ledger charges in the pool, each with its charge and how long it
 	// has been open, and absent when it charges none (#287; #281).
 	Editors []editorStatus `json:"editors,omitempty"`
+
+	// project is the pool's Unity project folder, state.json's project, by which an Editor's
+	// project is matched to a slot (pool.ProjectIn; A51).
+	project string
 }
 
 // diskReport is disk use as status --du reports it (A32): the private size, the bytes no other
@@ -357,7 +361,7 @@ func innermost(pools []registeredPool) registeredPool {
 // one if state.json has none.
 func newPoolStatus(rp registeredPool, missing map[string]bool) poolStatus {
 	p := poolStatus{Repo: rp.pool.Repo, Base: rp.pool.Base,
-		Slots: make([]slotStatus, 0, len(rp.pool.Slots))}
+		Slots: make([]slotStatus, 0, len(rp.pool.Slots)), project: rp.pool.Project}
 	if p.Repo == "" {
 		p.Repo = rp.repo.Path
 	}

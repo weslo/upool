@@ -24,12 +24,13 @@ func gitExit(t *testing.T, e *Env, args ...string) int {
 	return res.ExitCode
 }
 
-// newestScript returns the newest mtime under Assets/ of a .cs file, the staleness check's first
-// input (docs/contracts.md (g) step 1).
+// newestScript returns the newest mtime under the project's Assets/ of a .cs file, the staleness
+// check's first input (docs/contracts.md (g) step 1).
 func newestScript(t *testing.T, e *Env) time.Time {
 	t.Helper()
 	var newest time.Time
-	err := filepath.WalkDir(e.Path("Assets"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(e.ProjectPath("Assets"), func(path string, d fs.DirEntry,
+		err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(path) != ".cs" {
 			return err
 		}
@@ -51,12 +52,12 @@ func newestScript(t *testing.T, e *Env) time.Time {
 	return newest
 }
 
-// oldestAssembly returns the oldest mtime of Library/ScriptAssemblies and everything in it, so a
-// check passes whichever of them the staleness check ends up reading.
+// oldestAssembly returns the oldest mtime of the project's Library/ScriptAssemblies and everything
+// in it, so a check passes whichever of them the staleness check ends up reading.
 func oldestAssembly(t *testing.T, e *Env) time.Time {
 	t.Helper()
 	var oldest time.Time
-	err := filepath.WalkDir(e.Path("Library/ScriptAssemblies"),
+	err := filepath.WalkDir(e.ProjectPath("Library/ScriptAssemblies"),
 		func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -372,5 +373,50 @@ func TestSetenvReachesGetenvAndEnviron(t *testing.T) {
 	}
 	if !slices.IsSorted(env) {
 		t.Errorf("Environ() = %q, want it sorted", env)
+	}
+}
+
+// InSubfolder puts the project, its Library and its .gitignore in Subfolder, commits a .upool naming
+// it and RootBuilds beside it, and keeps the agent files and their .gitignore at the root; the
+// repository is clean, the Library current, and the other options act on the project there
+// (#302).
+func TestInSubfolderPutsTheProjectInItsFolder(t *testing.T) {
+	e := New(t, InSubfolder(), OpenEditor())
+	if e.Project != Subfolder || e.ProjectDir() != e.Path(Subfolder) {
+		t.Errorf("Project %q, ProjectDir %s; want %q and %s", e.Project, e.ProjectDir(), Subfolder,
+			e.Path(Subfolder))
+	}
+	if out := e.Git("status", "--porcelain"); out != "" {
+		t.Errorf("git status --porcelain = %q, want nothing", out)
+	}
+	tracked := strings.Split(e.Git("ls-files"), "\n")
+	for _, name := range []string{".upool", RootBuilds, "Game/.gitignore",
+		"Game/ProjectSettings/ProjectVersion.txt", "Game/" + PlayerScript} {
+		if !slices.Contains(tracked, name) {
+			t.Errorf("git ls-files = %q, want %s tracked", tracked, name)
+		}
+	}
+	b, err := os.ReadFile(e.Path(".upool"))
+	if err != nil || string(b) != "project = \"Game\"\n" {
+		t.Errorf(".upool = %q, %v; want the project line", b, err)
+	}
+	for _, name := range []string{"Game/Library/ArtifactDB", "Game/" + EditorInstanceFile,
+		"CLAUDE.md"} {
+		if !exists(t, e, name) {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	for _, name := range []string{"ProjectSettings", "Library", "Assets"} {
+		if exists(t, e, name) {
+			t.Errorf("%s exists at the root, want it only in %s", name, Subfolder)
+		}
+	}
+	if got := e.Git("check-ignore", "Game/Library/ArtifactDB", "CLAUDE.md"); got !=
+		"Game/Library/ArtifactDB\nCLAUDE.md" {
+		t.Errorf("git check-ignore = %q, want the Library and the agent files ignored", got)
+	}
+	if !libraryCurrent(t, e) {
+		t.Errorf("newest script %v, oldest ScriptAssemblies entry %v, want the scripts older",
+			newestScript(t, e), oldestAssembly(t, e))
 	}
 }

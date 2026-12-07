@@ -13,6 +13,7 @@ import (
 
 	"github.com/weslo/upool/internal/pool"
 	"github.com/weslo/upool/internal/proc"
+	"github.com/weslo/upool/internal/testenv"
 )
 
 // The tests of the SessionStart hook's startup confirm. They run on macOS only, since a lease's
@@ -86,6 +87,42 @@ func TestSessionStartRunsTheDeferredReset(t *testing.T) {
 		t.Errorf("lease = %+v, want it confirmed with its reset done", l)
 	}
 	h.checkExported(t, req.Cwd)
+}
+
+// In a pool whose Unity project is in a subfolder, the deferred reset reverts define-order noise in
+// the subfolder's ProjectSettings.asset, so it resets the slot rather than refuse it as dirty, and
+// the export names the subfolder (A51; #302).
+func TestSessionStartRunsTheDeferredResetInASubfolder(t *testing.T) {
+	h := startHarness(t, true, "session", testenv.InSubfolder())
+	req := h.capture(t, "session-start.json")
+	h.readySlot(t, "slot-1", req.Cwd)
+	err := pool.Update(t.Context(), h.e.Home, h.key, func(p *pool.Pool) error {
+		p.Slots[0].State = pool.StateNeedsReset
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset := filepath.Join(req.Cwd, testenv.Subfolder, pool.SettingsAsset)
+	b, err := os.ReadFile(asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := strings.Replace(string(b), capturedBefore, capturedAfter, 1)
+	if err := os.WriteFile(asset, []byte(reordered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.hookLease(t)
+	if err := h.start(t, req); err != nil {
+		t.Fatalf("SessionStart: %v, want no error", err)
+	}
+	if l := h.slot(t, "slot-1").Lease; l == nil || !l.Confirmed || l.ResetPending {
+		t.Errorf("lease = %+v, want it confirmed with its reset done", l)
+	}
+	if got, err := os.ReadFile(asset); err != nil || string(got) != string(b) {
+		t.Errorf("%s = %v, want the define order reverted", asset, err)
+	}
+	h.checkExported(t, filepath.Join(req.Cwd, testenv.Subfolder))
 }
 
 // The acceptance test of #79, the hook's half: a startup whose confirm succeeds starts one

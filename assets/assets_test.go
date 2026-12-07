@@ -28,7 +28,8 @@ func TestClaudeMDBlockSaysHowToWorkInASlot(t *testing.T) {
 		"never with `git worktree add`",
 		"`upool which`",
 		"`UNITY_PROJECT_PATH`",
-		"Pass it positionally to `unity test`",
+		"names your slot's Unity project",
+		"Pass it positionally to",
 		"`close` and `cache key`",
 		"`unity command save_all` before `unity close \"$UNITY_PROJECT_PATH\"`",
 		"`upool open`, headless by default for imports, builds and tests",
@@ -113,6 +114,8 @@ func TestSkillSaysHowToDriveUnityInASlot(t *testing.T) {
 		"while a live Editor is reachable",
 		"Re-query before retrying",
 		"upool take <branch>",
+		"`UNITY_PROJECT_PATH` names your slot's Unity project",
+		"`<slot>/<folder>` when the repository's `.upool` sets",
 		"`upool release <slot>`",
 		"open your scene explicitly",
 	} {

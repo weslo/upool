@@ -7,6 +7,7 @@ import (
 
 	"github.com/weslo/upool/internal/ledger"
 	"github.com/weslo/upool/internal/paths"
+	"github.com/weslo/upool/internal/pool"
 )
 
 // openLongAfter is how long an Editor may have been open before status flags it. On the first
@@ -67,17 +68,18 @@ func (e editorStatus) human() string {
 	return line
 }
 
-// editorsIn returns the Editors of l in the pool p: those whose project is one of p's slots or its
-// main checkout, in the ledger's order, compared as canonical paths, each with how long it has been
-// open at now. An Editor in a pool registered inside p's checkout is that pool's, not p's.
+// editorsIn returns the Editors of l in the pool p: those whose project is the Unity project of one
+// of p's slots or of its main checkout (pool.ProjectIn), in the ledger's order, compared as
+// canonical paths, each with how long it has been open at now. An Editor in a pool registered
+// inside p's checkout is that pool's, not p's.
 func editorsIn(p poolStatus, l ledger.Ledger, now time.Time) ([]editorStatus, error) {
-	repo, err := paths.Key(p.Repo)
+	repo, err := paths.Key(pool.ProjectIn(p.Repo, p.project))
 	if err != nil {
 		return nil, err
 	}
 	slots := map[string]string{}
 	for _, s := range p.Slots {
-		key, err := paths.Key(s.Path)
+		key, err := paths.Key(pool.ProjectIn(s.Path, p.project))
 		if err != nil {
 			return nil, err
 		}

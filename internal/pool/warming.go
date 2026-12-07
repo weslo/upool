@@ -72,7 +72,7 @@ func (r Recoverer) Orphans(p Pool) ([]Slot, error) {
 				continue
 			}
 		}
-		live, err := editors.LiveIn(r.Proc, s.Path)
+		live, err := editors.LiveIn(r.Proc, p.ProjectDir(s.Path))
 		if err != nil {
 			return nil, err
 		}
@@ -103,18 +103,19 @@ func (r Recoverer) Recover(ctx context.Context) ([]Recovered, error) {
 		if s.OwnerPID != nil {
 			rc.OwnerPID = *s.OwnerPID
 		}
-		rc.State, rc.Dirty, rc.Err = r.recover(ctx, s)
+		rc.State, rc.Dirty, rc.Err = r.recover(ctx, s, p.Project)
 		done = append(done, rc)
 	}
 	return done, nil
 }
 
-// recover checks again the warming slot s, whose owner is dead.
-func (r Recoverer) recover(ctx context.Context, s Slot) (State, []string, error) {
+// recover checks again the warming slot s, whose owner is dead, of a pool whose Unity project is
+// in project.
+func (r Recoverer) recover(ctx context.Context, s Slot, project string) (State, []string, error) {
 	if info, err := os.Stat(s.Path); err != nil || !info.IsDir() {
 		return "", nil, fmt.Errorf("%s is not on disk", s.Path)
 	}
-	if _, err := RevertNoise(ctx, r.Git, s.Path); err != nil {
+	if _, err := RevertNoise(ctx, r.Git, s.Path, project); err != nil {
 		return "", nil, err
 	}
 	dirty, err := Dirty(ctx, r.Git, s.Path)

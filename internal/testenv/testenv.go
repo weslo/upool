@@ -9,7 +9,8 @@
 // scriptingDefineSymbols line, a gitignored Library whose ScriptAssemblies are newer than every
 // script, and the gitignored agent files the clone must carry, including the relative
 // .claude/skills link the spike found (spike §10). Options turn that into the states later tests
-// need: a stale Library, an open Editor, uncommitted changes, and HEAD one commit past base.
+// need: a stale Library, an open Editor, uncommitted changes, HEAD one commit past base, and the
+// project in a subfolder of the repository rather than at its root.
 //
 // Scripts and ScriptAssemblies get fixed mtimes, ScriptTime and LibraryTime, so staleness is
 // decided by the options alone and never by when a test wrote a file.
@@ -22,6 +23,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,7 +52,8 @@ var (
 	StaleTime   = LibraryTime.Add(time.Hour)
 )
 
-// The project's scripts, relative to the repository.
+// The project's scripts, relative to the Unity project: the repository's root unless InSubfolder
+// was given (Env.ProjectPath).
 const (
 	// PlayerScript is the script SecondCommit changes and StaleLibrary makes newer than the
 	// Library.
@@ -77,21 +80,37 @@ const (
 	SkillTarget = "../../.agents/skills/x"
 )
 
-// gitignore covers what Unity regenerates (docs/contracts.md (g), the exclusion list, and
-// Library) and the agent files the spike's repository ignored (docs/design.md, "Why clone the
-// whole checkout rather than check out and clone the Library"). It names those files rather than
-// all of .claude, so .claude/worktrees stays unignored until `upool init` ignores it.
-const gitignore = `/Library/
+// unityIgnore covers what Unity regenerates (docs/contracts.md (g), the exclusion list, and
+// Library), relative to the Unity project, and agentIgnore the agent files the spike's repository
+// ignored (docs/design.md, "Why clone the whole checkout rather than check out and clone the
+// Library"), relative to the repository. agentIgnore names those files rather than all of
+// .claude, so .claude/worktrees stays unignored until `upool init` ignores it. With the project at
+// the root, both are the root's .gitignore; InSubfolder gives the project its own, as a Unity
+// project in a subfolder has.
+const (
+	unityIgnore = `/Library/
 /Temp/
 /Logs/
 /obj/
 /Builds/
-/CLAUDE.md
+`
+	agentIgnore = `/CLAUDE.md
 /AGENTS.md
 /.claude/settings.local.json
 /.claude/skills/
 /.agents/
 `
+)
+
+// Subfolder is the folder InSubfolder puts the Unity project in, relative to the repository, as
+// .upool's project names it (#302).
+const Subfolder = "Game"
+
+// RootBuilds is a tracked file InSubfolder writes at the repository's root, in a folder Unity's
+// exclusions name (Builds), where it is the repository's own and not Unity's: a clone must copy
+// it, since the exclusions apply in the Unity project only (docs/contracts.md (g), the exclusion
+// list; #302).
+const RootBuilds = "Builds/ci.sh"
 
 // projectSettings is a ProjectSettings.asset cut down to the lines around scriptingDefineSymbols
 // in testdata/captures/git/projectsettings-define-reorder.diff, with its symbols in the order
@@ -118,6 +137,9 @@ type Env struct {
 	// SecondCommit was given.
 	BaseCommit string
 	Head       string
+	// Project is the Unity project's folder, relative to the repository, as state.json records
+	// it: "" for the root, or Subfolder with InSubfolder.
+	Project string
 
 	t   testing.TB
 	env map[string]string
@@ -127,7 +149,7 @@ type Env struct {
 type Option func(*options)
 
 type options struct {
-	stale, openEditor, uncommitted, secondCommit bool
+	stale, openEditor, uncommitted, secondCommit, subfolder bool
 }
 
 // StaleLibrary gives PlayerScript an mtime newer than Library/ScriptAssemblies, StaleTime, as the
@@ -146,6 +168,12 @@ func UncommittedChanges() Option { return func(o *options) { o.uncommitted = tru
 // SecondCommit checks out Branch from Base and commits a change to PlayerScript there, at
 // ScriptTime, so HEAD is one commit past base and the Library is current at HEAD.
 func SecondCommit() Option { return func(o *options) { o.secondCommit = true } }
+
+// InSubfolder puts the Unity project in Subfolder rather than at the repository's root, with a
+// .gitignore of its own for what Unity regenerates, and commits a .upool naming it as project
+// (#302). The agent files and their .gitignore stay at the root, beside a tracked RootBuilds; the
+// other options change the project where it is.
+func InSubfolder() Option { return func(o *options) { o.subfolder = true } }
 
 // New makes an environment: a temporary HOME and, beside it, a repository holding the fake
 // project with one commit on Base, changed by opts. The options apply in a fixed order whatever
@@ -196,9 +224,18 @@ func New(t testing.TB, opts ...Option) *Env {
 	}
 
 	e.Git("init", "-q", "-b", Base)
-	e.WriteFile(".gitignore", gitignore)
-	e.WriteFile("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: "+EditorVersion+"\n")
-	e.WriteFile("ProjectSettings/ProjectSettings.asset", projectSettings)
+	if o.subfolder {
+		e.Project = Subfolder
+		e.WriteFile(".gitignore", agentIgnore)
+		e.WriteFile(e.inProject(".gitignore"), unityIgnore)
+		e.WriteFile(".upool", "project = \""+Subfolder+"\"\n")
+		e.WriteFile(RootBuilds, "#!/bin/sh\n# the repository's own CI script\n")
+	} else {
+		e.WriteFile(".gitignore", unityIgnore+agentIgnore)
+	}
+	e.WriteFile(e.inProject("ProjectSettings/ProjectVersion.txt"),
+		"m_EditorVersion: "+EditorVersion+"\n")
+	e.WriteFile(e.inProject("ProjectSettings/ProjectSettings.asset"), projectSettings)
 	// Each later change to a script changes its size too. The script keeps its mtime, and git
 	// skips rehashing a file whose size and stat times match its index entry.
 	e.writeScript(PlayerScript, script("Player", "Speed = 5f"))
@@ -221,12 +258,30 @@ func New(t testing.TB, opts ...Option) *Env {
 		e.writeScript(ScratchScript, script("Scratch", "Value = 0f"))
 	}
 	if o.stale {
-		e.SetMtime(PlayerScript, StaleTime)
+		e.SetMtime(e.inProject(PlayerScript), StaleTime)
 	}
 	if o.openEditor {
-		e.WriteFile(EditorInstanceFile, fmt.Sprintf(`{"process_id": %d}`+"\n", EditorPID))
+		e.WriteFile(e.inProject(EditorInstanceFile),
+			fmt.Sprintf(`{"process_id": %d}`+"\n", EditorPID))
 	}
 	return e
+}
+
+// inProject returns name, a slash-separated path relative to the Unity project, relative to the
+// repository instead.
+func (e *Env) inProject(name string) string {
+	return path.Join(e.Project, name)
+}
+
+// ProjectDir returns the Unity project's absolute path: Repo, or its Subfolder with InSubfolder.
+func (e *Env) ProjectDir() string {
+	return e.Path(e.Project)
+}
+
+// ProjectPath returns name, a slash-separated path relative to the Unity project, as an absolute
+// path.
+func (e *Env) ProjectPath(name string) string {
+	return e.Path(e.inProject(name))
 }
 
 // script is a MonoBehaviour called class with one field, field.
@@ -259,20 +314,20 @@ func (e *Env) writeLibrary() {
 	e.t.Helper()
 	for _, name := range []string{"Library/ArtifactDB", "Library/SourceAssetDB",
 		"Library/Pipeline/eval-usage.jsonl"} {
-		e.WriteFile(name, "upool testenv marker\n")
+		e.WriteFile(e.inProject(name), "upool testenv marker\n")
 	}
-	const dll = "Library/ScriptAssemblies/Assembly-CSharp.dll"
+	dll := e.inProject("Library/ScriptAssemblies/Assembly-CSharp.dll")
 	e.WriteFile(dll, "upool testenv marker\n")
 	e.SetMtime(dll, LibraryTime)
-	e.SetMtime("Library/ScriptAssemblies", LibraryTime)
+	e.SetMtime(e.inProject("Library/ScriptAssemblies"), LibraryTime)
 }
 
-// writeScript writes a script and gives it ScriptTime, so writing it does not make the Library
-// stale.
+// writeScript writes a script, name relative to the Unity project, and gives it ScriptTime, so
+// writing it does not make the Library stale.
 func (e *Env) writeScript(name, content string) {
 	e.t.Helper()
-	e.WriteFile(name, content)
-	e.SetMtime(name, ScriptTime)
+	e.WriteFile(e.inProject(name), content)
+	e.SetMtime(e.inProject(name), ScriptTime)
 }
 
 // Path returns name, a slash-separated path relative to the repository, as an absolute path.

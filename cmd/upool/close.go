@@ -119,17 +119,18 @@ func closeEditor(inv *invocation, force bool) (any, []string, error) {
 func closeSlotEditor(ctx context.Context, inv *invocation, rp registeredPool,
 	s pool.Slot, retry bool, again string) (closeReport, []string, error) {
 	client := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}
+	project := rp.pool.ProjectDir(s.Path)
 	var warnings []string
 	err := inv.timer.Step("save_all", "", func() error {
 		if retry {
-			return client.SaveAll(ctx, s.Path)
+			return client.SaveAll(ctx, project)
 		}
 		var err error
-		warnings, err = saveScenes(ctx, client, s)
+		warnings, err = saveScenes(ctx, client, s.Name, project)
 		return err
 	})
 	if err != nil {
-		headless, lerr := headlessEditor(inv.home, s.Path)
+		headless, lerr := headlessEditor(inv.home, project)
 		if lerr != nil {
 			return closeReport{}, warnings, errors.Join(saveFailure(s, false, again, err), lerr)
 		}
@@ -154,8 +155,8 @@ func closeSlotEditor(ctx context.Context, inv *invocation, rp registeredPool,
 	return r, warnings, nil
 }
 
-// saveScenes saves the scenes open in slot s's Editor that have a path, and returns a warning for
-// each it did not save (#280):
+// saveScenes saves the scenes open in the Editor of the slot named slot, whose Unity project is at
+// project, that have a path, and returns a warning for each it did not save (#280):
 //
 //   - It lists the open scenes (unity.Client.ListScenes). A listing that timed out is the save's
 //     failure. One that failed any other way is a warning, and save_all saves every scene, as
@@ -166,18 +167,19 @@ func closeSlotEditor(ctx context.Context, inv *invocation, rp registeredPool,
 //     path opens a native Save panel that holds the Editor. So each scene with a path and unsaved
 //     changes is saved on its own (unity.Client.SaveScene), and each with none is a warning, and
 //     not saved: closing the Editor then discards it.
-func saveScenes(ctx context.Context, client unity.Client, s pool.Slot) ([]string, error) {
-	scenes, err := client.ListScenes(ctx, s.Path)
+func saveScenes(ctx context.Context, client unity.Client, slot, project string) ([]string,
+	error) {
+	scenes, err := client.ListScenes(ctx, project)
 	var timedOut *unity.TimedOutError
 	if errors.As(err, &timedOut) {
 		return nil, err
 	}
 	if err != nil {
 		return []string{fmt.Sprintf("could not list the scenes open in %s's Editor, so save_all "+
-			"saves them all: %v", s.Name, err)}, client.SaveAll(ctx, s.Path)
+			"saves them all: %v", slot, err)}, client.SaveAll(ctx, project)
 	}
 	if !slices.ContainsFunc(scenes, func(sc unity.OpenScene) bool { return sc.Path == "" }) {
-		return nil, client.SaveAll(ctx, s.Path)
+		return nil, client.SaveAll(ctx, project)
 	}
 	var warnings []string
 	for i, sc := range scenes {
@@ -190,13 +192,13 @@ func saveScenes(ctx context.Context, client unity.Client, s pool.Slot) ([]string
 		}
 		warnings = append(warnings, fmt.Sprintf("not saving open scene %d of %d in %s's Editor, "+
 			"which is Untitled: it has no path, and saving it would open a Save panel; %s", i+1,
-			len(scenes), s.Name, changes))
+			len(scenes), slot, changes))
 	}
 	for _, sc := range scenes {
 		if sc.Path == "" || !sc.Dirty {
 			continue
 		}
-		if err := client.SaveScene(ctx, s.Path, sc.Path); err != nil {
+		if err := client.SaveScene(ctx, project, sc.Path); err != nil {
 			return warnings, err
 		}
 	}
@@ -235,7 +237,7 @@ func saveFailure(s pool.Slot, windowed bool, again string, err error) error {
 func shutSlotEditor(ctx context.Context, inv *invocation, rp registeredPool,
 	s pool.Slot, force bool) (closeReport, []string, error) {
 	client := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}
-	closed, warnings, err := client.Shut(ctx, s.Path, force)
+	closed, warnings, err := client.Shut(ctx, rp.pool.ProjectDir(s.Path), force)
 	if err != nil {
 		return closeReport{}, warnings, err
 	}
@@ -250,7 +252,8 @@ func shutSlotEditor(ctx context.Context, inv *invocation, rp registeredPool,
 // once.
 func shutSlotEditorRetrying(ctx context.Context, inv *invocation, rp registeredPool,
 	s pool.Slot) (closeReport, []string, error) {
-	pids, _, err := editorPIDs(inv.home, s.Path, 0)
+	project := rp.pool.ProjectDir(s.Path)
+	pids, _, err := editorPIDs(inv.home, project, 0)
 	if err != nil {
 		return closeReport{}, nil, err
 	}
@@ -258,7 +261,7 @@ func shutSlotEditorRetrying(ctx context.Context, inv *invocation, rp registeredP
 		return shutSlotEditor(ctx, inv, rp, s, false)
 	}
 	client := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}
-	closed, forced, warnings, err := client.ShutRetrying(ctx, inv.checker(), s.Path, pids[0],
+	closed, forced, warnings, err := client.ShutRetrying(ctx, inv.checker(), project, pids[0],
 		inv.now)
 	if err != nil {
 		return closeReport{}, warnings, err
@@ -273,39 +276,41 @@ func shutSlotEditorRetrying(ctx context.Context, inv *invocation, rp registeredP
 func shutDone(ctx context.Context, inv *invocation, client unity.Client, rp registeredPool,
 	s pool.Slot, closed unity.Closed, forced bool) (closeReport, []string, error) {
 	procs := inv.checker()
-	pids, headless, err := editorPIDs(inv.home, s.Path, closed.PID)
+	project := rp.pool.ProjectDir(s.Path)
+	pids, headless, err := editorPIDs(inv.home, project, closed.PID)
 	if err != nil {
 		return closeReport{}, nil, err
 	}
-	if err := unity.WaitGone(procs, s.Path, pids, inv.now); err != nil {
+	if err := unity.WaitGone(procs, project, pids, inv.now); err != nil {
 		return closeReport{}, nil, err
 	}
-	if _, err := ledger.Remove(ctx, inv.home, procs, s.Path); err != nil {
+	if _, err := ledger.Remove(ctx, inv.home, procs, project); err != nil {
 		return closeReport{}, nil, err
 	}
 	var warnings []string
 	if forced {
-		warnings = append(warnings, clone.ClearLeftovers(ctx, client, s.Path, pids)...)
+		warnings = append(warnings, clone.ClearLeftovers(ctx, client, project, pids)...)
 	}
 	r := closeReport{Slot: s.Name, Path: s.Path, PID: closed.PID, Method: closed.Method}
 	if headless {
-		if r.SceneListRestored, err = restoreSceneList(ctx, inv.home, rp.repo.Key,
-			s); err != nil {
+		if r.SceneListRestored, err = restoreSceneList(ctx, inv.home, rp.repo.Key, s.Name,
+			project); err != nil {
 			return closeReport{}, warnings, err
 		}
 	}
 	return r, warnings, nil
 }
 
-// headlessEditor reports whether the ledger records slot's Editor as headless: one opened in batch
+// headlessEditor reports whether the ledger records the Editor of project, a slot's Unity project,
+// as headless: one opened in batch
 // mode (A33), which has no window, as `upool open` opens by default (A36) and as refresh's
 // re-warm opens its own. An Editor the ledger records as GUI, or does not record, may have one.
-func headlessEditor(home, slot string) (bool, error) {
+func headlessEditor(home, project string) (bool, error) {
 	l, err := ledger.Load(home)
 	if err != nil {
 		return false, err
 	}
-	key, err := paths.Key(slot)
+	key, err := paths.Key(project)
 	if err != nil {
 		return false, err
 	}
@@ -321,15 +326,15 @@ func headlessEditor(home, slot string) (bool, error) {
 	return false, nil
 }
 
-// editorPIDs returns the processes of slot's Editor: those the ledger records for it and reported,
-// the PID `unity close` reported, when it is one. It also reports whether the ledger records a
-// headless Editor that upool opened in slot.
-func editorPIDs(home, slot string, reported int) ([]int, bool, error) {
+// editorPIDs returns the processes of the Editor of project, a slot's Unity project: those the
+// ledger records for it and reported, the PID `unity close` reported, when it is one. It also
+// reports whether the ledger records a headless Editor that upool opened on project.
+func editorPIDs(home, project string, reported int) ([]int, bool, error) {
 	l, err := ledger.Load(home)
 	if err != nil {
 		return nil, false, err
 	}
-	key, err := paths.Key(slot)
+	key, err := paths.Key(project)
 	if err != nil {
 		return nil, false, err
 	}
@@ -354,17 +359,17 @@ func editorPIDs(home, slot string, reported int) ([]int, bool, error) {
 	return pids, headless, nil
 }
 
-// restoreSceneList writes the scene list `upool open --headless` kept for slot s back into its
-// Library/, now that the headless Editor has exited, and deletes the copy (A8). It reports whether
-// there was one to restore.
-func restoreSceneList(ctx context.Context, home, repoKey string, s pool.Slot) (bool, error) {
-	data, ok, err := pool.SavedSceneList(home, repoKey, s.Name)
+// restoreSceneList writes the scene list `upool open --headless` kept for the slot named slot back
+// into the Library/ of its Unity project, at project, now that the headless Editor has exited, and
+// deletes the copy (A8). It reports whether there was one to restore.
+func restoreSceneList(ctx context.Context, home, repoKey, slot, project string) (bool, error) {
+	data, ok, err := pool.SavedSceneList(home, repoKey, slot)
 	if err != nil || !ok {
 		return false, err
 	}
-	path := filepath.Join(s.Path, "Library", pool.SceneListFile)
+	path := filepath.Join(project, "Library", pool.SceneListFile)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return false, fmt.Errorf("restoring %s: %w", path, err)
 	}
-	return true, pool.DropSceneList(ctx, home, repoKey, s.Name)
+	return true, pool.DropSceneList(ctx, home, repoKey, slot)
 }

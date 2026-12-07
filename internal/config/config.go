@@ -4,8 +4,9 @@
 // commands, one JSON file per pool", the configuration paragraph). Unknown keys are errors, as in
 // warmtree, so a misspelt key fails rather than silently leaving a default in place.
 //
-// The repo file carries only data, the keys repoKeys lists, never a machine's settings: it is
-// committed and shared, and every other key in it is an error. The user file takes every key. Its
+// The repo file carries only data, the keys repoKeys lists and project, never a machine's
+// settings: it is committed and shared, and every other key in it is an error. The user file takes
+// every key but project, which describes the repository and so is the repo file's alone. Its
 // path is fixed under the home directory passed in, never os.UserConfigDir, which on macOS is
 // ~/Library/Application Support (docs/design.md, "Repository, CI and Homebrew distribution", the
 // layout). Nothing here reads the environment or finds the home directory itself
@@ -19,6 +20,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -103,6 +105,11 @@ type Config struct {
 	AgentTTL Setting[time.Duration]
 	// ConfirmTimeout is how long a create-hook lease waits for take --confirm; default 60s.
 	ConfirmTimeout Setting[time.Duration]
+	// Project is the Unity project's folder in the repository, slash-separated and relative to
+	// its root, such as "Game", and "" by default, for a project at the root. Only the repo file
+	// sets it, since it describes the repository rather than a machine, and init copies it into
+	// the pool's state.json, as it does base (#302).
+	Project Setting[string]
 }
 
 // keys are every setting's key, in Config's order.
@@ -117,9 +124,13 @@ var keys = []string{
 // new key (#287).
 var oldKeys = map[string]string{"editor_ram_gb": "editor_ram_gb_gui"}
 
-// repoKeys are the keys the repo file accepts: the data docs/design.md lists for it. Its lane
-// folder lists arrive with #31.
+// repoKeys are the keys the repo file accepts and init writes: the data docs/design.md lists for
+// it. Its lane folder lists arrive with #31.
 var repoKeys = []string{"ready", "max_slots", "base"}
+
+// projectKey is the one key the repo file alone takes, Config.Project: no flag, environment
+// variable or user file sets it, and init does not write it (#302).
+const projectKey = "project"
 
 // Inputs is everything Load reads from outside the package.
 type Inputs struct {
@@ -223,6 +234,14 @@ func Load(in Inputs) (Config, error) {
 	if r.err != nil {
 		return Config{}, r.err
 	}
+	c.Project = Setting[string]{"", Default}
+	if repo.Project != nil {
+		project, err := CleanProject(*repo.Project)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %s: %w", RepoPath(in.Repo), projectKey, err)
+		}
+		c.Project = Setting[string]{project, Repo}
+	}
 	if !c.EditorRAMBudgetGB.Set() {
 		memory := in.Memory
 		if memory == nil {
@@ -236,6 +255,25 @@ func Load(in Inputs) (Config, error) {
 		c.EditorRAMBudgetGB = Setting[float64]{float64(ram) / gb / budgetShare, Default}
 	}
 	return c, nil
+}
+
+// CleanProject returns project, a Unity project's folder as the repo file gives it, in the form
+// state.json records it: slash-separated, relative to the repository's root and cleaned, such as
+// "Game" for "./Game/", and "" for the root itself, "" or ".". A path that is absolute, or that
+// leaves the repository, is an error (#302).
+func CleanProject(project string) (string, error) {
+	if path.IsAbs(project) || filepath.IsAbs(project) {
+		return "", fmt.Errorf("%q is an absolute path: give the folder relative to the "+
+			"repository's root, such as \"Game\"", project)
+	}
+	clean := path.Clean(project)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("%q is outside the repository", project)
+	}
+	if clean == "." {
+		return "", nil
+	}
+	return clean, nil
 }
 
 // RepoFile is the repo file's keys, repoKeys, as `upool init` writes them: the values in effect
@@ -310,13 +348,16 @@ type file struct {
 	MaxDisk             *float64  `toml:"max_disk"`
 	AgentTTL            *duration `toml:"agent_ttl"`
 	ConfirmTimeout      *duration `toml:"confirm_timeout"`
+	// Project is projectKey, which only the repo file takes.
+	Project *string `toml:"project"`
 
 	// EditorRAMGB is editor_ram_gb, editor_ram_gb_gui's old name (oldKeys).
 	EditorRAMGB *float64 `toml:"editor_ram_gb"`
 }
 
 // readFile decodes the TOML file at path, which messages name as shown. The repo file, repo true,
-// takes only repoKeys. A missing file sets nothing.
+// takes only repoKeys and projectKey; the user file takes every key but projectKey. A missing file
+// sets nothing.
 func readFile(path, shown string, repo bool) (file, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -335,12 +376,15 @@ func readFile(path, shown string, repo bool) (file, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return file{}, fmt.Errorf("%s: unknown key %q", shown, undecoded[0][0])
 	}
-	if repo {
-		for _, k := range md.Keys() {
-			if !slices.Contains(repoKeys, k[0]) {
-				return file{}, fmt.Errorf("%s: key %q belongs in %s, not the repo file, which "+
-					"takes only %s", shown, k[0], userShown, strings.Join(repoKeys, ", "))
-			}
+	for _, k := range md.Keys() {
+		switch {
+		case !repo && k[0] == projectKey:
+			return file{}, fmt.Errorf("%s: key %q belongs in the repository's .upool, which "+
+				"alone takes it", shown, k[0])
+		case repo && k[0] != projectKey && !slices.Contains(repoKeys, k[0]):
+			return file{}, fmt.Errorf("%s: key %q belongs in %s, not the repo file, which "+
+				"takes only %s and %s", shown, k[0], userShown, strings.Join(repoKeys, ", "),
+				projectKey)
 		}
 	}
 	return f, nil

@@ -53,8 +53,9 @@ var ErrRefreshedOnce = errors.New("it was refreshed once already")
 // transition 22).
 var ErrEditorLeft = errors.New("its Editor could not be closed, so it stays in the ledger")
 
-// Refresh refreshes the seed at seed and returns the CLI's warnings. pending is the seed slot's
-// reimport_pending; a seed with it set, or with no Library/, is a cold import (A20).
+// Refresh refreshes the seed at seed, the Unity project in a checkout (pool.ProjectIn), and returns
+// the CLI's warnings. pending is the seed slot's reimport_pending; a seed with it set, or with no
+// Library/, is a cold import (A20).
 //
 //  1. It admits the Editor to the ledger under OwnerPID: as a cold import for a cold seed, which
 //     a refusal by max_cold_imports fails, and otherwise charged as any Editor is ((h); A9).
@@ -164,9 +165,9 @@ func (r *SeedRefresher) shut(ctx context.Context, seed string, pid int,
 }
 
 // ClearLeftovers removes the instance files an Editor upool closed with --force left in the
-// checkout at dir, once `unity status` lists no Editor there; its processes, pids, are gone
-// already (ClearInstanceFiles; A45). It returns warnings: a leftover it could not remove no longer
-// keeps upool from the checkout (EditorOpen), so it fails nothing.
+// Unity project at dir (pool.ProjectIn), once `unity status` lists no Editor there; its processes,
+// pids, are gone already (ClearInstanceFiles; A45). It returns warnings: a leftover it could not
+// remove no longer keeps upool from the checkout (EditorOpen), so it fails nothing.
 func ClearLeftovers(ctx context.Context, u unity.Client, dir string, pids []int) []string {
 	n, err := u.EditorsAt(ctx, dir)
 	if err != nil {

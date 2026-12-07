@@ -6,8 +6,9 @@ description: How to drive Unity in a project pooled by upool, where each session
 # Working in a upool slot
 
 A pooled Unity project gives each session a slot: a clone of the checkout, with a warm Library, at
-`<repo>/.claude/worktrees/slot-N`. `UNITY_PROJECT_PATH` names your slot. `upool which` prints the
-slot your working directory is in, and exits 1 outside every slot.
+`<repo>/.claude/worktrees/slot-N`. `UNITY_PROJECT_PATH` names your slot's Unity project: the slot
+itself, or, when the repository's `.upool` sets `project`, that folder in the slot. `upool which`
+prints the slot your working directory is in, and exits 1 outside every slot.
 
 ## Target your own slot
 
@@ -49,7 +50,8 @@ and releases it itself. From anywhere in the repository:
 upool take <branch>     # prints only the slot's path; <branch> is created if it does not exist
 ```
 
-Use that path on every Unity call, `UNITY_PROJECT_PATH=<slot> unity command …` and
-`unity test <slot> …`, since a shell variable may not last from one command to the next. Commit
-your work to the branch, then `upool release <slot>`: release resets a clean slot for the next
-session and parks a dirty one.
+Use the slot's Unity project on every Unity call, `UNITY_PROJECT_PATH=<project> unity command …`
+and `unity test <project> …`, since a shell variable may not last from one command to the next.
+The project is the printed path, or `<slot>/<folder>` when the repository's `.upool` sets
+`project = "<folder>"`. Commit your work to the branch, then `upool release <slot>`: release resets
+a clean slot for the next session and parks a dirty one.

@@ -98,12 +98,13 @@ func closePool(t *testing.T, replies ...fake.Reply) (harnessPool, *fake.Unity, l
 }
 
 // callArgs are the arguments of u's calls, in order, each eval's as evalShape writes it, failing
-// the test unless each targets slot-1.
+// the test unless each targets slot-1's Unity project.
 func callArgs(t *testing.T, p harnessPool, u *fake.Unity) [][]string {
 	t.Helper()
 	var args [][]string
+	project := p.slotProject("slot-1")
 	for _, c := range u.Calls() {
-		if c.ProjectPath != p.slot("slot-1") || c.Dir != p.slot("slot-1") {
+		if c.ProjectPath != project || c.Dir != project {
 			t.Errorf("unity %v with UNITY_PROJECT_PATH %q in %s, want it targeting slot-1",
 				c.Args, c.ProjectPath, c.Dir)
 		}

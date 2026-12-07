@@ -31,6 +31,13 @@ func (p harnessPool) slot(name string) string {
 	return p.Path(".claude/worktrees/" + name)
 }
 
+// slotProject returns the path of the Unity project in the harness pool's slot name: the slot
+// itself, or its Subfolder for an environment made with testenv.InSubfolder (#302). It joins the
+// paths itself rather than call pool.ProjectIn, which the tests check.
+func (p harnessPool) slotProject(name string) string {
+	return filepath.Join(p.slot(name), filepath.FromSlash(p.Project))
+}
+
 // newHarnessPool makes a harness pool with slot-1 and slot-2, both ready and unleased.
 func newHarnessPool(t *testing.T) harnessPool {
 	t.Helper()
@@ -68,7 +75,7 @@ func harnessPoolIn(t *testing.T, e *testenv.Env) harnessPool {
 	}
 	p.key = reg.Key
 	p.update(t, func(pl *pool.Pool) {
-		pl.Repo, pl.Base, pl.Slots = p.Repo, testenv.Base, slots
+		pl.Repo, pl.Base, pl.Project, pl.Slots = p.Repo, testenv.Base, p.Project, slots
 	})
 	return p
 }

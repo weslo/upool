@@ -31,9 +31,10 @@ const unityCheckTimeout = 30 * time.Second
 // variable and by path", crash recovery). An Editor whose process is gone fails, one line each,
 // still charged though it runs no more. With fix, doctor takes its entry out of the ledger, and
 // deletes its slot's Temp/, whose leftover UnityLockfile makes Unity refuse the project as already
-// open, but only when `unity status` with the variable set to the slot reports no instance there:
+// open, but only when `unity status` with the variable set to the Editor's project, the slot's
+// Unity project, reports no instance there:
 // a dead PID alone does not prove no Editor has the project open.
-func editorChecks(ctx context.Context, inv *invocation, repo string, slots []pool.Slot,
+func editorChecks(ctx context.Context, inv *invocation, repo string, p pool.Pool,
 	fix bool) []doctorCheck {
 	l, err := ledger.Load(inv.home)
 	if err != nil {
@@ -64,7 +65,7 @@ func editorChecks(ctx context.Context, inv *invocation, repo string, slots []poo
 				"checking the Editor of %s, process %d: %w", e.Project, e.PID, err)))
 			continue
 		}
-		checks = append(checks, deadEditor(ctx, inv, e, slotName(slots, key), fix))
+		checks = append(checks, deadEditor(ctx, inv, e, slotName(p, key), fix))
 	}
 	if len(checks) > 0 {
 		return checks
@@ -113,10 +114,11 @@ func deadEditor(ctx context.Context, inv *invocation, e ledger.Editor, name stri
 		"status lists no Editor with it open"}
 }
 
-// slotName is the name of the slot whose path has key, or the key itself when no slot has it.
-func slotName(slots []pool.Slot, key string) string {
-	for _, s := range slots {
-		if sk, err := paths.Key(s.Path); err == nil && sk == key {
+// slotName is the name of the slot of p whose Unity project (pool.ProjectIn) has key, or the key
+// itself when no slot's has it.
+func slotName(p pool.Pool, key string) string {
+	for _, s := range p.Slots {
+		if sk, err := paths.Key(p.ProjectDir(s.Path)); err == nil && sk == key {
 			return s.Name
 		}
 	}

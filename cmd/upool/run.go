@@ -19,12 +19,12 @@ const runUsage = "run <name> [--lane script|scene] [--json] -- <cmd...>"
 
 // runCommand is `upool run <name> -- <cmd...>`, the agent-agnostic launcher: it takes a slot as
 // `take <name>` does, with its own process as the lease's holder, runs the command in the slot
-// with UNITY_PROJECT_PATH set to it, releases the slot when the command exits, and ends with the
-// command's exit status (docs/design.md, "One binary, a dozen commands, one JSON file per pool",
-// the `run` row; docs/contracts.md (f), transition 5 or 19, then 11 or 12). For `claude -p`
-// sessions, which fire no WorktreeRemove, and for agents with no worktree event at all, its
-// release is the only one (docs/design.md, "Environment, confirmation and release"). --lane is
-// take's, passed on.
+// with UNITY_PROJECT_PATH set to the slot's Unity project, releases the slot when the command
+// exits, and ends with the command's exit status (docs/design.md, "One binary, a dozen commands,
+// one JSON file per pool", the `run` row; docs/contracts.md (f), transition 5 or 19, then 11 or
+// 12). For `claude -p` sessions, which fire no WorktreeRemove, and for agents with no worktree
+// event at all, its release is the only one (docs/design.md, "Environment, confirmation and
+// release"). --lane is take's, passed on.
 var runCommand = command{
 	usage: runUsage,
 	setup: func(fs *flag.FlagSet) handler {
@@ -84,7 +84,7 @@ func runInSlot(inv *invocation, lane string) (any, []string, error) {
 	}
 	say(inv.stderr, fmt.Sprintf("running %s in %s, %s, on branch %s", argv[0], t.Slot, t.Path,
 		t.Branch))
-	status, runErr := runChild(inv, t.Path, argv)
+	status, runErr := runChild(inv, t.Path, t.project, argv)
 
 	r := runReport{Path: t.Path, Slot: t.Slot, Branch: t.Branch, LeaseID: t.LeaseID,
 		Repo: t.Repo, Command: argv, Status: status}
@@ -113,11 +113,12 @@ func runInSlot(inv *invocation, lane string) (any, []string, error) {
 }
 
 // runChild runs argv in dir with upool's standard streams and its environment, UNITY_PROJECT_PATH
-// and PWD set to dir, and returns its exit status. A name without a slash is looked up on PATH;
-// one with a slash is taken as it is, relative to dir. SIGINT and SIGTERM that reach upool while
-// the command runs go to the command instead. A command started in the same process group as upool
-// also gets a SIGINT the terminal sends to the group itself, so it may see that one twice.
-func runChild(inv *invocation, dir string, argv []string) (int, error) {
+// set to project and PWD to dir (childEnv), and returns its exit status. A name without a slash is
+// looked up on PATH; one with a slash is taken as it is, relative to dir. SIGINT and SIGTERM that
+// reach upool while the command runs go to the command instead. A command started in the same
+// process group as upool also gets a SIGINT the terminal sends to the group itself, so it may see
+// that one twice.
+func runChild(inv *invocation, dir, project string, argv []string) (int, error) {
 	path := argv[0]
 	if !strings.ContainsRune(path, os.PathSeparator) {
 		found, ok := lookPath(path, inv.getenv("PATH"))
@@ -126,7 +127,7 @@ func runChild(inv *invocation, dir string, argv []string) (int, error) {
 		}
 		path = found
 	}
-	cmd := &exec.Cmd{Path: path, Args: argv, Dir: dir, Env: childEnv(inv.environ(), dir),
+	cmd := &exec.Cmd{Path: path, Args: argv, Dir: dir, Env: childEnv(inv.environ(), dir, project),
 		Stdin: inv.stdin, Stdout: inv.stdout, Stderr: inv.stderr}
 
 	signals := make(chan os.Signal, 1)
@@ -165,15 +166,16 @@ func runChild(inv *invocation, dir string, argv []string) (int, error) {
 	return 0, fmt.Errorf("running %s: %w", argv[0], err)
 }
 
-// childEnv returns environ, "KEY=value" entries, with UNITY_PROJECT_PATH and PWD set to dir: the
-// variable targets the slot's Editor (docs/contracts.md (c)), and PWD keeps a shell's idea of its
-// directory true.
-func childEnv(environ []string, dir string) []string {
+// childEnv returns environ, "KEY=value" entries, with UNITY_PROJECT_PATH set to project and PWD to
+// dir: the variable targets the Editor of the slot's Unity project (docs/contracts.md (c)), which
+// is dir itself unless the pool's project is in a subfolder (A51), and PWD keeps a shell's idea of
+// its directory true.
+func childEnv(environ []string, dir, project string) []string {
 	env := make([]string, 0, len(environ)+2)
 	for _, kv := range environ {
 		if !strings.HasPrefix(kv, "UNITY_PROJECT_PATH=") && !strings.HasPrefix(kv, "PWD=") {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "UNITY_PROJECT_PATH="+dir, "PWD="+dir)
+	return append(env, "UNITY_PROJECT_PATH="+project, "PWD="+dir)
 }
