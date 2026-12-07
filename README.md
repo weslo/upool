@@ -27,6 +27,13 @@ Upgrade with `brew upgrade upool`, then run `upool init` again in each project t
 also takes out the block and skill an earlier upool wrote there, except from a file git tracks,
 which it names for you to change in a commit.
 
+A Unity project in a subfolder of its repository, such as `Game/` beside a web app and the
+repository's own tools, is pooled once the repository's `.upool` names it: commit
+`project = "Game"` in `.upool` at the root, then run `upool init`. Without that line, `init`
+refuses the project and names the line to add. Each slot is still a copy of the whole checkout,
+where the session works and commits; its Editor, its Library and the `UNITY_PROJECT_PATH` its
+session gets are the slot's `Game` folder.
+
 With the project under `~/Documents`, the first session the desktop app starts there may make
 macOS ask whether upool may access your Documents folder, since the app's helper runs upool's hook
 in its own name. macOS records your answer for upool's binary by its path, and each Homebrew

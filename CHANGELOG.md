@@ -9,6 +9,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A Unity project in a subfolder of its repository can be pooled: `project = "Game"` in the
+  repository's `.upool` names the folder, relative to the root, and `upool init` pools it instead
+  of refusing it (#302; docs/contracts.md A51). Every path that reaches Unity is then the folder in
+  the slot, or in the main checkout: the `UNITY_PROJECT_PATH` the session-start hook exports and
+  `upool run` sets, the Editor `open` launches and `close` closes, the ledger entry `status`,
+  `doctor`, `prune`, `take` and the seed choice match, the staleness check, the Library the clone
+  copies and strips, the scene list, `unity cache key` and the define-order noise. Git, the
+  lease, the reset's `git clean -fd`, `.claude/` and the agent files stay at the slot's root, and
+  the clone skips `Temp`, `Logs`, `obj` and `Builds` in the project alone, so the repository's own
+  folders of those names at the root are copied. Without the key nothing changes. `init` refuses a
+  `project` that is not a Unity project, or not inside the repository, naming the folder, and its
+  refusal of a project below the root now names the line to add; it never writes the line itself.
+  The key is the repository's alone: the user config refuses it. `init` records the folder in
+  `state.json`'s new `project`, at `schema_version` 4, which an earlier upool refuses with a
+  message to upgrade; a pool registered before the key changed keeps its folder, with a warning,
+  until `upool deinit` and `upool init`. The instruction block and the skill say that
+  `UNITY_PROJECT_PATH` names the slot's Unity project, and how a subagent finds it after
+  `upool take`. Only a real Editor and the desktop app show that such a slot opens warm and that a
+  session compiles and tests there: `docs/manual-gates/M7.md` check 13.
 - The first benchmark record, `docs/benchmarks/2026-11-03-three-sessions-shared-prefab.md`:
   three sessions on a 9 GB Library, two of them editing the same two prefabs, with the
   measurements, what the sessions reported, and what the run changes for upool.

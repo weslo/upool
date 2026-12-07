@@ -190,7 +190,7 @@ Claude Code's documentation, not measured here, caps a hook's context at 10,000 
 | Set for `SessionStart` hooks to `~/.claude/session-env/<SessionStart session_id>/sessionstart-hook-0.sh` | S§2 T7.5 |
 | The hook appends shell lines of the form `export NAME=value`; they reach the session's Bash tool in the desktop app, with and without a worktree, and in a `claude -p` session resumed from the main checkout[^2]. The file is the session's: that resume kept the file its first start wrote, and upool's hook appends its line only to a file that does not already hold it | S§2 T7.5; S§7; S§8 A.5 (`UNITY_PROJECT_PATH=…/ta` seen in the reply); `hooks/cli-slot-resume-checkout-session-start.json`; A47 |
 | Unset for `WorktreeCreate` | S§7 (desktop probe log) |
-| upool's `SessionStart` hook runs `upool take --confirm "$cwd"`, which confirms the lease by path, runs the deferred reset if the slot is marked `needs-reset`, records its own parent (the session's CLI process) as the lease's holder PID, appends `export UNITY_PROJECT_PATH=<slot>`, and spawns a detached `upool refresh`. It copies no file into the slot: that refresh, and `upool release`, mirror the gitignored files the project's `.worktreeinclude` names into the free slots, ahead of the next handout (A44). That is for `source: "startup"`; other sources do less (A14) | D-env; D-lifecycle; A6; A14; A44 |
+| upool's `SessionStart` hook runs `upool take --confirm "$cwd"`, which confirms the lease by path, runs the deferred reset if the slot is marked `needs-reset`, records its own parent (the session's CLI process) as the lease's holder PID, appends `export UNITY_PROJECT_PATH=<project>`, where `<project>` is the slot's Unity project, the slot itself or `<slot>/<project>` for a pool whose `project` is set (A51), and spawns a detached `upool refresh`. It copies no file into the slot: that refresh, and `upool release`, mirror the gitignored files the project's `.worktreeinclude` names into the free slots, ahead of the next handout (A44). That is for `source: "startup"`; other sources do less (A14) | D-env; D-lifecycle; A6; A14; A44; A51 |
 | Project-level hooks for a slot session come from the **main checkout's** `.claude/settings*.json` and run with the main checkout as cwd; the slot's own copies never fired in five sessions | S§8 A.5; S§9 E, added hook source row |
 | upool registers no `SessionEnd` hook (A25). At `/exit` of an interactive `claude --worktree` session it says `reason: "prompt_input_exit"`, with `cwd` the **main checkout** though the session ran in the worktree, and carries `prompt_id` and `scratchpad_dir`; `/clear` ends a session with `reason: "clear"`, and quitting the desktop app ended each of its sessions with `reason: "other"`. `CwdChanged` was not exercised | D-env; D-unverified; A15; A25; `hooks/cli-session-end.json`; testdata/README.md (#148) |
 
@@ -209,7 +209,7 @@ Claude Code's documentation, not measured here, caps a hook's context at 10,000 
 | `close` | not tested with the variable | positional `<project>`, required; hit the right PID with two GUI and with three headless Editors. Without `--force` it cannot close an Editor in the middle of a cold import, which has no graceful-close channel (exit 6, `PROJECTS_CLOSE_UNREACHABLE`); `--force` closes it (A40). Sent as soon as a headless Editor of a main checkout was ready, it timed out after 30 s and left the Editor running (exit 6, `PROJECTS_CLOSE_TIMEOUT`); sent again later, it closed it (A48) | S§8 B.5, C.6; D-editors; `unity/close-gui.json`; `unity/close-unreachable.json`; `unity/close-force-unreachable.json`; `unity/close-timeout.json` |
 | `cache key` | `--project-path` is rejected: `INVALID_COMMAND_ARGS: error: unknown option '--project-path'` | positional `[path]`, defaults to cwd | S§8 D.1; `unity/cache-key-project-path-invalid.json` |
 | `projects verify` | not tested with the variable | positional: `unity projects verify --strict <slot>` reported that slot as its `project` | #86; `unity/projects-verify-pass.json`, `unity/projects-verify-fail.json` |
-| `vcs doctor` | not tested with the variable | positional `[path]`, defaults to cwd: `unity vcs doctor <repo>` reported that repository; upool never passes `--fix`, which repairs (A35) | #88; `unity/vcs-doctor.json`, `unity/vcs-doctor-fix.json` |
+| `vcs doctor` | not tested with the variable | positional `[path]`, defaults to cwd: `unity vcs doctor <repo>` reported that repository; upool passes the main checkout's Unity project, the repository for a project at its root (A51), and never passes `--fix`, which repairs (A35) | #88; A51; `unity/vcs-doctor.json`, `unity/vcs-doctor-fix.json` |
 | `license status` | not a project's command: it reports the machine's licence | none; upool runs it in the main checkout | #86; `unity/license-status.json` |
 
 Resolution without the variable:
@@ -223,6 +223,9 @@ Resolution without the variable:
 
 Rule for the tool and the skill: export `UNITY_PROJECT_PATH=<slot>` into every session **and** pass
 `"$UNITY_PROJECT_PATH"` positionally to `test`, `run`, `build`, `close` and `cache key` (D-editors).
+`<slot>` here, and in every Unity call upool makes, is the slot's Unity project: the slot itself, or
+`<slot>/<project>` for a pool whose `project` is set, in which case every call also runs there, as
+its working directory (A51).
 
 ## (d) Exit codes and error codes
 
@@ -362,9 +365,10 @@ The keys are the snake_case names below, exactly, and the types are JSON types (
 RFC 3339 strings in UTC, as Go encodes `time.Time`; a process start time (`holder_pid_start`,
 `owner_pid_start`) is the one `internal/proc` reads (sysctl, microseconds) and is compared at that
 precision, never against another source such as `ps -o lstart` (A7). Each file has a top-level
-`schema_version`, `1` for the format described here, but `3` for `state.json`, whose leases gained
-`session_id` at `2` (A46; a version-1 document reads as one without it) and whose slots gained
-`unconfirmed_expiries` at `3` (A50; an earlier document reads as 0), and `2` for `editors.json`,
+`schema_version`, `1` for the format described here, but `4` for `state.json`, whose leases gained
+`session_id` at `2` (A46; a version-1 document reads as one without it), whose slots gained
+`unconfirmed_expiries` at `3` (A50; an earlier document reads as 0), and which gained the pool's
+`project` at `4` (A51; an earlier document reads as `""`, the root), and `2` for `editors.json`,
 whose Editors gained `ready_at` at `2` (#281; a version-1 document reads as null): a binary that
 reads a higher version refuses with exit 1 and a message to upgrade upool, rather than rewriting the
 file and dropping fields it does not know, and one that reads a lower version migrates it on its
@@ -376,9 +380,10 @@ Pool:
 
 | Field | Type | Meaning | Written by | Source |
 |---|---|---|---|---|
-| `schema_version` | integer | `3`, since slots gained `unconfirmed_expiries`; a `2` is read with it 0, and a `1` also without the lease's `session_id` | every writer | A7; A46; A50 |
+| `schema_version` | integer | `4`, since the pool gained `project`; a `3` is read with it `""`, a `2` also with `unconfirmed_expiries` 0, and a `1` also without the lease's `session_id` | every writer | A7; A46; A50; A51 |
 | `repo` | string, absolute path | the main checkout | `init` | D-commands |
 | `base` | string, git ref | the ref slots are cloned at and reset to | `init`: from flag, `UPOOL_*`, `.upool` or user config; when none sets it, origin's default branch (`git symbolic-ref --short refs/remotes/origin/HEAD` without its `origin/` prefix), else the current branch, which `init` prints and writes into `.upool` | D-commands; D-lifecycle; A17 |
+| `project` | string, a slash-separated path relative to `repo`, or `""` | the folder of the repository that holds the Unity project, `""` for the root: in every slot and in the main checkout, the Library, the instance files, the scene list and the path every Unity call and the ledger name are that folder's, while git, the lease and the agent files stay at the root | `init`, from `.upool`'s `project`, once, when it creates the pool; a later change to the key is refused by `init` until `deinit` | A51 |
 | `slots` | array of slot | the pool's slots | see below | D-commands |
 | `agent_worktrees` | array of agent worktree | subagent worktrees made by the hook | hook (subagent branch), `prune` | D-route |
 | `refresh_job` | object or null: `pid` (integer) and `pid_start` (timestamp), both always set | the one detached top-up job, announced in `status`, with `--all` or without, while its process is alive: its PID and that process's start time, so a reused PID is not mistaken for it | `refresh`, which the session-start hook spawns after a confirmed startup: records itself as it starts, unless a live job is recorded, and clears itself as it ends (#79) | D-build; D-env; A7; #283 |
@@ -639,17 +644,20 @@ sets `UNITY_SKIP_HOOKS` (D-lifecycle).
 | Step | Shell | Source |
 |---|---|---|
 | 0 | Choose the seed. `init`'s first slot seeds from the main checkout, with its Editor closed. Any later clone takes the first of these that has no live Editor (by the ledger, an instance file naming a running Editor, or a running Editor that has it as its `-projectpath` or holds its `Temp/UnityLockfile` open; A45; A49) and passes step 1: the freshest ready slot; a `needs-reset` slot, after its reset; the main checkout. A slot chosen as the seed is held as `warming` until step 4 has copied it ((f) transition 23). If none qualifies, nothing is cloned: `take` waits or fails as for a full pool, and the top-up exits, each saying why | D-lifecycle; A19 |
-| 1 | Staleness check on the seed: newest mtime under `Assets/**/*.cs` against the Editor's last compile, the newer of `Library/ScriptAssemblies` and the newest `.dll` in the build cache's Editor DAG, `Library/Bee/artifacts/<hash>E….dag/` (the Editor copies an assembly into `ScriptAssemblies` only when its content changed; player DAGs such as `<hash>P.dag` do not count); a missing `ScriptAssemblies` is stale. `git -C <seed> rev-parse HEAD` and `git -C <seed> status --porcelain`. If stale, refresh it with a batch open (about 16 s); a seed never has a live Editor (step 0), so the design's `unity recompile` case does not arise. `unity cache key` is compared across checkouts instead (step 7; (f)) | D-lifecycle; S§8 D.1, D.2; A19; A20; #144 |
+| 1 | Staleness check on the seed's Unity project (A51): newest mtime under `Assets/**/*.cs` against the Editor's last compile, the newer of `Library/ScriptAssemblies` and the newest `.dll` in the build cache's Editor DAG, `Library/Bee/artifacts/<hash>E….dag/` (the Editor copies an assembly into `ScriptAssemblies` only when its content changed; player DAGs such as `<hash>P.dag` do not count); a missing `ScriptAssemblies` is stale. `git -C <seed> rev-parse HEAD` and `git -C <seed> status --porcelain`. If stale, refresh it with a batch open (about 16 s); a seed never has a live Editor (step 0), so the design's `unity recompile` case does not arise. `unity cache key` is compared across checkouts instead (step 7; (f)) | D-lifecycle; S§8 D.1, D.2; A19; A20; #144 |
 | 2 | Write the `creating` entry, with this process in `owner_pid`, to `state.json` under the lock, then drop the lock | D-leases; A4 |
 | 3 | `git -C <repo> worktree add --no-checkout --detach <repo>/.claude/worktrees/slot-N <seed-head>`, where `<seed-head>` is `git -C <seed> rev-parse HEAD`, as the spike measured | S§2 TA; S§9 E.1; A10 |
-| 4 | For each top-level entry `<e>` of `<seed>` not in the exclusion list: `cp -cR <seed>/<e> <slot>/<e>`; `.claude` is copied without its `worktrees` child | S§2 TA; S§9 E.1; D-clone |
-| 5 | `rm -f <slot>/Library/EditorInstance.json <slot>/Library/ProtocolInstance.json` and `rm -rf <slot>/Library/Pipeline` | D-lifecycle; S§2 T1.5–T1.6 |
+| 4 | For each top-level entry `<e>` of `<seed>` not in the exclusion list: `cp -cR <seed>/<e> <slot>/<e>`; `.claude` is copied without its `worktrees` child. For a pool whose `project` is a subfolder, the folders down to it are made in the slot, each with its seed folder's mode and mtime, and their entries copied the same way, so that the project's exclusions apply in the project alone (A51) | S§2 TA; S§9 E.1; D-clone; A51 |
+| 5 | `rm -f <slot>/Library/EditorInstance.json <slot>/Library/ProtocolInstance.json` and `rm -rf <slot>/Library/Pipeline`, in the slot's Unity project, `<slot>/<project>` for a pool whose `project` is set (A51) | D-lifecycle; S§2 T1.5–T1.6; A51 |
 | 6 | `git -C <slot> reset -q` to rebuild the index (7.3 to 7.7 s) | S§2 TA; S§9 E.1 |
-| 7 | Move the slot to base. If the seed was dirty, `git -C <slot> checkout -- .` and `git -C <slot> clean -fd`, which keeps gitignored files; then, if HEAD is not base, `git -C <slot> checkout --detach <base>`. The first open imports only the difference between `<seed-head>` and base; a seed already clean at base, as every ready slot is, makes this step do nothing. Compare `unity cache key "<slot>"` before and after the checkout; a change sets `reimport_pending` | A10; A20 |
+| 7 | Move the slot to base. If the seed was dirty, `git -C <slot> checkout -- .` and `git -C <slot> clean -fd`, which keeps gitignored files; then, if HEAD is not base, `git -C <slot> checkout --detach <base>`. The first open imports only the difference between `<seed-head>` and base; a seed already clean at base, as every ready slot is, makes this step do nothing. Compare `unity cache key "<slot>"`, of the slot's Unity project (A51), before and after the checkout; a change sets `reimport_pending` | A10; A20; A51 |
 | 8 | Verify `git -C <slot> status --porcelain` is empty, HEAD is base, the slot's `.git` file points back into `<repo>/.git/worktrees/`, and the slot is in `git worktree list`; mark it `ready`, with `last_used` the time it was marked | D-leases; D-route; A10; A42 |
 
 Exclusion list, exactly: `.git`, `Temp`, `Logs`, `obj`, `Builds`, `.claude/worktrees` (D-clone;
-S§2 TA; S§9 E.1).
+S§2 TA; S§9 E.1). `.git` and `.claude/worktrees` are the checkout's, at its root; `Temp`, `Logs`,
+`obj` and `Builds` are what Unity regenerates, in the Unity project, which for a pool whose
+`project` is a subfolder is that folder, so a `Builds` of the repository's own at the root is
+copied (A51).
 
 Measured: 25.9 s beside the repo (18.2 s copy, 7.7 s index) and 24.6 s in the managed directory
 (17.3 s, 7.3 s); 47 MB and about 0 of disk; `git status` clean; mtimes preserved; 0 assemblies
@@ -1676,6 +1684,52 @@ Answered on 2026-10-21, before M3's build began; questions 2, 12, 34 and 35 once
       outside `~/Documents` (check 3);
     - whether a desktop `/clear` runs in the same CLI process, which (b)'s sources table does not
       record for the desktop app; either way its startup takes the lease up (check 4).
+
+### Decided for M7
+
+- **51. A Unity project in a subfolder of its repository**
+  ([#302](https://github.com/weslo/upool/issues/302)). The design took the Unity project's folder
+  and the repository's root to be one folder: `init` refused a project below the root, naming it,
+  and every path that reaches Unity was the slot's root. A real case keeps a game's Unity project
+  in a subfolder, a web app beside it, and shared tools and docs at the root, where moving the
+  project would break its CI, tools and docs.
+
+  **A51.** The maintainer decided (2026-12-07, for #302): the repository's `.upool` names the
+  project's folder in an optional `project` key, relative to the repository's root, such as
+  `project = "Game"`; with no key the project is at the root, as before. One project per pool;
+  `init` does not find the folder on its own, though its refusal of a project below the root names
+  the line to add; Windows is out of scope.
+
+  What follows is the implementation's:
+  - **The key** is read from the repository's `.upool` alone, since it describes the repository,
+    not a preference: the user file refuses it, and no `UPOOL_*` variable or flag sets it. It must
+    be a path inside the repository, relative to its root; `.` and `""` are the root. A value that
+    is absolute or leaves the repository is refused, naming `.upool`. `init` never writes it: a
+    `.upool` it writes holds `ready`, `max_slots` and `base`, as before.
+  - **State:** `init` copies the key into `state.json`'s `project` as it creates the pool, as it
+    copies `base` ((e); `schema_version` 4), since the hooks read `state.json`, never `.upool`. Run
+    again on a registered pool whose key has changed since, it warns and keeps the recorded folder;
+    on a pool whose registry was lost, it refuses. `deinit`, then `init`, pools the new folder.
+  - **`init`'s checks:** a `project` whose folder has no `ProjectSettings/ProjectVersion.txt` is
+    refused, naming the folder and the key. The tracked-Library check, the open-Editor check and the
+    stale-Library refresh judge the project's folder in the main checkout.
+  - **Unity's paths** are `<checkout>/<project>` in every slot and in the main checkout: the
+    `UNITY_PROJECT_PATH` the session-start hook exports and `upool run` sets; every Unity CLI call
+    upool makes, as its positional path, its variable and its working directory; the Editor's
+    `project` in the ledger, by which `open`, `close`, `status`, `doctor`, `prune`, the reclaim and
+    the seed choice find a slot's Editor; the staleness check; the instance and leftover files and
+    `Library/Pipeline`; the scene list `open` keeps and `close` restores; `unity cache key`; and the
+    define-order noise in `ProjectSettings/ProjectSettings.asset`, at its path from the root, as
+    git reports it.
+  - **The checkout's paths** stay at the slot's root: the worktree, its lease, the path `take` and
+    `which` print, the branch, `git status`, the reset and its `git clean -fd`, `.claude/`,
+    `.worktreeinclude`, the agent files and the hooks.
+  - **The clone** skips what Unity regenerates in the project alone ((g), the exclusion list).
+  - **Unverified,** and checked by `manual-gates/M7.md` check 13: that a real Editor opens a slot's
+    project in a subfolder warm from its cloned Library, first and again, and that a desktop
+    session compiles and runs tests through the exported variable. No capture records `unity` run
+    against `<slot>/<project>`, nor `unity vcs doctor`, which `doctor` now runs on the project's
+    folder rather than the repository's root, on a project in a subfolder.
 
 ### Other open questions
 
