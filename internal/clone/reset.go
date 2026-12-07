@@ -32,7 +32,7 @@ func ResetNeedsReset(ctx context.Context, g git.Client, keys KeyCheck, home, key
 			why = "it was taken meanwhile"
 			return nil
 		}
-		if _, err := pool.RevertNoise(ctx, g, s.Path); err != nil {
+		if _, err := pool.RevertNoise(ctx, g, s.Path, p.Project); err != nil {
 			return err
 		}
 		dirty, err := pool.Dirty(ctx, g, s.Path)
@@ -43,7 +43,7 @@ func ResetNeedsReset(ctx context.Context, g git.Client, keys KeyCheck, home, key
 			why = "it is dirty, so it was not reset: " + strings.Join(dirty, "; ")
 			return nil
 		}
-		changed, note, err := keys.Around(ctx, s.Path, func() error {
+		changed, note, err := keys.Around(ctx, p.ProjectDir(s.Path), func() error {
 			return pool.ResetToBase(ctx, g, s.Path, p.Base)
 		})
 		if err != nil {

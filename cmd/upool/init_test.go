@@ -88,7 +88,8 @@ func readFile(t *testing.T, e *testenv.Env, name string) string {
 }
 
 // checkRefused fails the test unless r is a refusal whose message contains each of want, and init
-// wrote nothing: no ~/.upool, no .upool, .gitignore as it was, and no block in CLAUDE.md.
+// wrote nothing: no ~/.upool, .upool as git has it at HEAD, none if it has none, .gitignore as it
+// was, and no block in CLAUDE.md.
 func checkRefused(t *testing.T, e *testenv.Env, r result, gitignore string, want ...string) {
 	t.Helper()
 	if r.code != output.ExitFailure {
@@ -105,8 +106,12 @@ func checkRefused(t *testing.T, e *testenv.Env, r result, gitignore string, want
 	if _, err := os.Stat(filepath.Join(e.Home, ".upool")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("~/.upool: stat error = %v, want it not to exist", err)
 	}
-	if got := readFile(t, e, ".upool"); got != "" {
-		t.Errorf(".upool = %q, want none", got)
+	committed := ""
+	if e.Git("ls-files", ".upool") != "" {
+		committed = e.Git("show", "HEAD:.upool") + "\n"
+	}
+	if got := readFile(t, e, ".upool"); got != committed {
+		t.Errorf(".upool = %q, want it as committed: %q", got, committed)
 	}
 	if got := readFile(t, e, ".gitignore"); got != gitignore {
 		t.Errorf(".gitignore = %q, want it unchanged: %q", got, gitignore)
@@ -235,8 +240,73 @@ func TestInitRefusesAProjectBelowTheRoot(t *testing.T) {
 	for _, dir := range []string{e.Repo, e.Path("Game")} {
 		r := runIn(t, e, dir, "init")
 		checkRefused(t, e, r, gitignore,
-			"the Unity project "+e.Path("Game")+" is not at the root of its git repository")
+			"the Unity project "+e.Path("Game")+" is not at the root of its git repository",
+			`to pool it, add project = "Game" to `+config.RepoPath(e.Repo)+
+				", then run upool init again")
 	}
+}
+
+// commitRepoFile commits a .upool holding doc to e's repository.
+func commitRepoFile(t *testing.T, e *testenv.Env, doc string) {
+	t.Helper()
+	e.WriteFile(".upool", doc)
+	e.Git("add", ".upool")
+	e.Git("commit", "-q", "-m", "configure upool")
+}
+
+// init refuses a .upool whose project names a folder that is not a Unity project, missing or not,
+// and names the folder and the line (#302).
+func TestInitRefusesAProjectFolderWithNoUnityProject(t *testing.T) {
+	for _, folder := range []string{"Tools", "Missing"} {
+		t.Run(folder, func(t *testing.T) {
+			e := newInitEnv(t)
+			e.WriteFile("Tools/README.md", "not Unity\n")
+			commitRepoFile(t, e, "project = \""+folder+"\"\n")
+			r := runIn(t, e, e.Repo, "init")
+			checkRefused(t, e, r, readFile(t, e, ".gitignore"),
+				e.Path(folder)+" is not a Unity project: it has no "+
+					"ProjectSettings/ProjectVersion.txt, and "+config.RepoPath(e.Repo)+
+					" names it as the project (project = \""+folder+"\")")
+		})
+	}
+}
+
+// init refuses a project that is not a folder inside the repository, naming .upool (#302).
+func TestInitRefusesAProjectOutsideTheRepository(t *testing.T) {
+	for _, c := range []struct{ project, want string }{
+		{"/opt/Game", `"/opt/Game" is an absolute path`},
+		{"../Game", `"../Game" is outside the repository`},
+		{"Game/../..", `"Game/../.." is outside the repository`},
+	} {
+		t.Run(c.project, func(t *testing.T) {
+			e := newInitEnv(t)
+			commitRepoFile(t, e, "project = \""+c.project+"\"\n")
+			r := runIn(t, e, e.Repo, "init")
+			checkRefused(t, e, r, readFile(t, e, ".gitignore"),
+				config.RepoPath(e.Repo)+": project: "+c.want)
+		})
+	}
+}
+
+// In a pool whose project is in a subfolder, init judges the subfolder's Library and Editor: a
+// Library git tracks there is refused, and so is an Editor with the subfolder open (#302).
+func TestInitChecksTheProjectInASubfolder(t *testing.T) {
+	t.Run("a tracked Library", func(t *testing.T) {
+		e := newInitEnv(t, testenv.InSubfolder())
+		e.Git("add", "-f", "Game/Library/ArtifactDB")
+		e.Git("commit", "-q", "-m", "track the Library")
+		r := runIn(t, e, e.Repo, "init")
+		checkRefused(t, e, r, readFile(t, e, ".gitignore"),
+			"git tracks 1 file under Game/Library/", "Game/Library/ArtifactDB",
+			"git rm -r --cached Game/Library")
+	})
+	t.Run("an open Editor", func(t *testing.T) {
+		e := newInitEnv(t, testenv.InSubfolder(), testenv.OpenEditor())
+		r := runProcs(t, e, e.Repo, procsAlive(testenv.EditorPID),
+			func() time.Time { return clock }, "init")
+		checkRefused(t, e, r, readFile(t, e, ".gitignore"),
+			"the Unity Editor has "+e.Path("Game")+" open", testenv.EditorInstanceFile)
+	})
 }
 
 func TestInitRefusesARepositoryThatIsNotAUnityProject(t *testing.T) {

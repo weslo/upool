@@ -132,7 +132,7 @@ func (r Reclaimer) dead(p Pool) ([]Slot, error) {
 		if alive {
 			continue
 		}
-		live, err := editors.LiveIn(r.Proc, s.Path)
+		live, err := editors.LiveIn(r.Proc, p.ProjectDir(s.Path))
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +217,7 @@ func (r Reclaimer) reclaim(ctx context.Context, p Pool, s Slot) (State, []string
 	case !info.IsDir():
 		return "", nil, fmt.Errorf("%s is not a directory", s.Path)
 	}
-	if _, err := RevertNoise(ctx, r.Git, s.Path); err != nil {
+	if _, err := RevertNoise(ctx, r.Git, s.Path, p.Project); err != nil {
 		return "", nil, err
 	}
 	dirty, err := Dirty(ctx, r.Git, s.Path)

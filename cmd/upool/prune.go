@@ -402,16 +402,17 @@ func (pr pruner) removable(ctx context.Context, editors ledger.Ledger, listed ma
 	return pr.g.IsAncestor(ctx, pr.repo(), head, base)
 }
 
-// kept returns why the slot at dir must stay whatever its age, or "": an Editor has its Library
-// open, it is dirty, define-order noise aside, or it holds another worktree git lists, in listed
-// by key. remove asks again once the slot is out of circulation.
+// kept returns why the slot or agent worktree at dir must stay whatever its age, or "": an Editor
+// has its Unity project's Library open, it is dirty, define-order noise aside, or it holds another
+// worktree git lists, in listed by key. remove asks again once the slot is out of circulation. Its
+// Unity project is where the pool's is in the main checkout (pool.ProjectIn; A51).
 func (pr pruner) kept(ctx context.Context, editors ledger.Ledger, listed map[string]bool,
 	dir string) (string, error) {
-	live, err := pr.editorIn(editors, dir)
+	live, err := pr.editorIn(editors, pr.rp.pool.ProjectDir(dir))
 	if err != nil || live {
 		return "an Editor has it open", err
 	}
-	dirty, err := pool.DirtyBesideNoise(ctx, pr.g, dir)
+	dirty, err := pool.DirtyBesideNoise(ctx, pr.g, dir, pr.rp.pool.Project)
 	if err != nil || len(dirty) > 0 {
 		return "it is dirty: " + strings.Join(dirty, "; "), err
 	}
@@ -427,8 +428,8 @@ func (pr pruner) kept(ctx context.Context, editors ledger.Ledger, listed map[str
 	return "", nil
 }
 
-// editorIn reports whether an Editor has the Library at dir open: one the ledger records with a
-// running process, or any Editor, by the instance files it keeps there or, while it starts, by
+// editorIn reports whether an Editor has the Unity project at dir open: one the ledger records with
+// a running process, or any Editor, by the instance files it keeps there or, while it starts, by
 // its -projectpath or its Temp/UnityLockfile (clone.EditorOpen; A49).
 func (pr pruner) editorIn(editors ledger.Ledger, dir string) (bool, error) {
 	live, err := editors.LiveIn(pr.inv.checker(), dir)
@@ -504,7 +505,7 @@ func (pr pruner) remove(ctx context.Context, c *pruneCandidate) {
 
 // removeTaken is remove's work once the slot s is out of state.json.
 func (pr pruner) removeTaken(ctx context.Context, s pool.Slot) error {
-	if _, err := pool.RevertNoise(ctx, pr.g, s.Path); err != nil {
+	if _, err := pool.RevertNoise(ctx, pr.g, s.Path, pr.rp.pool.Project); err != nil {
 		return err
 	}
 	editors, err := ledger.Load(pr.inv.home)

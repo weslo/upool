@@ -42,12 +42,13 @@ func Dirty(ctx context.Context, g git.Client, dir string) ([]string, error) {
 	return nil, nil
 }
 
-// DirtyBesideNoise is Dirty with define-order noise counted as clean but left in place, for the
+// DirtyBesideNoise is Dirty with define-order noise, in the Unity project in project
+// (Pool.Project), counted as clean but left in place, for the
 // WorktreeRemove hook: it runs in the desktop app's restricted helper, where git reads worked but
 // git writes were never tried, so the revert waits for the deferred reset with the rest of it
 // (docs/design.md, "What remains unverified"; docs/contracts.md (a), WorktreeRemove rules).
-func DirtyBesideNoise(ctx context.Context, g git.Client, dir string) ([]string, error) {
-	noise, err := Noise(ctx, g, dir)
+func DirtyBesideNoise(ctx context.Context, g git.Client, dir, project string) ([]string, error) {
+	noise, err := Noise(ctx, g, dir, project)
 	if err != nil {
 		return nil, err
 	}

@@ -154,23 +154,32 @@ const (
 
 // Define-order noise counts as clean, but the hook leaves it in place: reverting it is a git
 // write, which waits for the deferred reset (docs/design.md, "What remains unverified").
+// So it does in a pool whose Unity project is in a subfolder, where the asset is the project's
+// (A51; #302).
 func TestRemoveCountsDefineOrderNoiseCleanAndKeepsIt(t *testing.T) {
-	h := newHarness(t, true)
-	path := filepath.Join(h.e.Repo, ".claude", "worktrees", "slot-1")
-	h.leaseSlot(t, "slot-1", path)
-	asset := filepath.Join(path, pool.SettingsAsset)
-	b, err := os.ReadFile(asset)
-	if err != nil || !strings.Contains(string(b), capturedBefore) {
-		t.Fatalf("%s = %v, want the captured define order in it", asset, err)
-	}
-	reordered := strings.Replace(string(b), capturedBefore, capturedAfter, 1)
-	if err := os.WriteFile(asset, []byte(reordered), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h.remove(t, h.capture(t, "desktop-session-remove.json"), path)
-	h.checkEnded(t, "slot-1", pool.StateNeedsReset)
-	if got, err := os.ReadFile(asset); err != nil || string(got) != reordered {
-		t.Errorf("%s was changed: %v; want the reorder left for the reset", asset, err)
+	for _, tc := range []struct {
+		name string
+		opts []testenv.Option
+	}{{"at the root", nil}, {"in a subfolder", []testenv.Option{testenv.InSubfolder()}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, true, tc.opts...)
+			path := filepath.Join(h.e.Repo, ".claude", "worktrees", "slot-1")
+			h.leaseSlot(t, "slot-1", path)
+			asset := filepath.Join(pool.ProjectIn(path, h.e.Project), pool.SettingsAsset)
+			b, err := os.ReadFile(asset)
+			if err != nil || !strings.Contains(string(b), capturedBefore) {
+				t.Fatalf("%s = %v, want the captured define order in it", asset, err)
+			}
+			reordered := strings.Replace(string(b), capturedBefore, capturedAfter, 1)
+			if err := os.WriteFile(asset, []byte(reordered), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h.remove(t, h.capture(t, "desktop-session-remove.json"), path)
+			h.checkEnded(t, "slot-1", pool.StateNeedsReset)
+			if got, err := os.ReadFile(asset); err != nil || string(got) != reordered {
+				t.Errorf("%s was changed: %v; want the reorder left for the reset", asset, err)
+			}
+		})
 	}
 }
 

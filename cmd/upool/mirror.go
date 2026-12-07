@@ -59,7 +59,7 @@ func mirrorFree(ctx context.Context, inv *invocation, g git.Client, repo, key st
 		if s.Lease != nil || s.State != pool.StateReady && s.State != pool.StateNeedsReset {
 			continue
 		}
-		live, err := editors.LiveIn(inv.checker(), s.Path)
+		live, err := editors.LiveIn(inv.checker(), p.ProjectDir(s.Path))
 		if err != nil {
 			return out, err
 		}

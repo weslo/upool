@@ -91,6 +91,10 @@ type takeReport struct {
 	Branch  string `json:"branch"`
 	LeaseID string `json:"lease_id"`
 	Repo    string `json:"repo"`
+
+	// project is the slot's Unity project, Path unless the pool's project is in a subfolder
+	// (pool.ProjectIn; A51), which `upool run` sets UNITY_PROJECT_PATH to.
+	project string
 }
 
 // Human returns the slot's path.
@@ -184,8 +188,8 @@ func takeSlot(inv *invocation, name string, opts takeOptions) (takeReport, error
 	if err != nil {
 		return takeReport{}, errors.Join(err, l.undo(ctx, s, leaseID))
 	}
-	return takeReport{Path: s.Path, Slot: s.Name, Branch: name, LeaseID: leaseID, Repo: repo},
-		nil
+	return takeReport{Path: s.Path, Slot: s.Name, Branch: name, LeaseID: leaseID, Repo: repo,
+		project: rp.pool.ProjectDir(s.Path)}, nil
 }
 
 // checkBranchFree refuses a branch name git would refuse, and a branch git already has checked
@@ -508,7 +512,7 @@ func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, ski
 				reason = "recorded-by-desktop-app"
 			}
 			if reason == "" {
-				live, err := editors.LiveIn(l.reclaimer.Proc, s.Path)
+				live, err := editors.LiveIn(l.reclaimer.Proc, p.ProjectDir(s.Path))
 				if err != nil {
 					return err
 				}

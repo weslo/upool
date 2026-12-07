@@ -17,7 +17,8 @@ type KeyCheck struct {
 	Env []string
 }
 
-// Around runs checkout in the slot at dir between two `unity cache key "<dir>"` calls and reports
+// Around runs checkout between two `unity cache key "<dir>"` calls, dir the slot's Unity project
+// (pool.ProjectIn), and reports
 // whether the key changed. Without unity on PATH it runs checkout alone and reports no change,
 // since doctor reports a missing Unity CLI. When a key call fails it still runs checkout and
 // reports no change, with note saying why for the caller to warn with. err is checkout's.

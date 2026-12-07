@@ -51,7 +51,7 @@ func Confirm(ctx context.Context, env Env, path, sessionID string) (Confirmed, [
 		var note string
 		err := env.Timer.Step("reset", "", func() error {
 			var err error
-			changed, note, err = deferredReset(ctx, env, s, ref.pool.Base)
+			changed, note, err = deferredReset(ctx, env, s, ref.pool)
 			return err
 		})
 		if err != nil {
@@ -144,9 +144,10 @@ func confirmTarget(home, path string) (slotRef, error) {
 // noise reverted, then `git checkout --detach <base>` and `git clean -fd`, with the slot's cache
 // key compared across the checkout (A20). The slot was clean when it was marked needs-reset; one
 // that is not clean now is refused, with nothing reset, rather than have git clean take its files.
-func deferredReset(ctx context.Context, env Env, s pool.Slot, base string) (changed bool,
+// p is the slot's pool, which gives the base and the Unity project's folder.
+func deferredReset(ctx context.Context, env Env, s pool.Slot, p pool.Pool) (changed bool,
 	note string, err error) {
-	if _, err := pool.RevertNoise(ctx, env.Git, s.Path); err != nil {
+	if _, err := pool.RevertNoise(ctx, env.Git, s.Path, p.Project); err != nil {
 		return false, "", err
 	}
 	dirty, err := pool.Dirty(ctx, env.Git, s.Path)
@@ -158,8 +159,8 @@ func deferredReset(ctx context.Context, env Env, s pool.Slot, base string) (chan
 			"reset or confirmed: %v", s.Name, dirty)
 	}
 	keys := clone.KeyCheck{Env: env.Git.Env}
-	return keys.Around(ctx, s.Path, func() error {
-		return pool.ResetToBase(ctx, env.Git, s.Path, base)
+	return keys.Around(ctx, p.ProjectDir(s.Path), func() error {
+		return pool.ResetToBase(ctx, env.Git, s.Path, p.Base)
 	})
 }
 

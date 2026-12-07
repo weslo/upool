@@ -85,7 +85,7 @@ func (sd Seeder) Choose(ctx context.Context) (Seed, []string, error) {
 			skip(s.Name, "it is not on disk")
 			continue
 		}
-		st, why, err := sd.qualifies(ctx, editors, s.Path)
+		st, why, err := sd.qualifies(ctx, editors, p.ProjectDir(s.Path))
 		if err != nil {
 			return Seed{}, nil, err
 		}
@@ -108,7 +108,7 @@ func (sd Seeder) Choose(ctx context.Context) (Seed, []string, error) {
 			continue
 		}
 		seed := Seed{Path: c.slot.Path, Slot: c.slot.Name}
-		why, err := sd.current(ctx, seed, c.stale)
+		why, err := sd.current(ctx, seed, c.stale, p.Project)
 		if err != nil || why == "" {
 			return seed, skipped, err
 		}
@@ -132,7 +132,7 @@ func (sd Seeder) Choose(ctx context.Context) (Seed, []string, error) {
 			skip(s.Name, why)
 			continue
 		}
-		st, why, err := sd.qualifies(ctx, editors, s.Path)
+		st, why, err := sd.qualifies(ctx, editors, p.ProjectDir(s.Path))
 		if err != nil {
 			return Seed{}, nil, err
 		}
@@ -150,20 +150,20 @@ func (sd Seeder) Choose(ctx context.Context) (Seed, []string, error) {
 			continue
 		}
 		seed := Seed{Path: s.Path, Slot: s.Name}
-		why, err = sd.current(ctx, seed, st)
+		why, err = sd.current(ctx, seed, st, p.Project)
 		if err != nil || why == "" {
 			return seed, skipped, err
 		}
 		skip(s.Name, "after its reset, "+why)
 	}
 
-	st, why, err := sd.qualifies(ctx, editors, p.Repo)
+	st, why, err := sd.qualifies(ctx, editors, p.ProjectDir(p.Repo))
 	if err != nil {
 		return Seed{}, nil, err
 	}
 	if why == "" {
 		seed := Seed{Path: p.Repo}
-		if why, err = sd.current(ctx, seed, st); err != nil || why == "" {
+		if why, err = sd.current(ctx, seed, st, p.Project); err != nil || why == "" {
 			return seed, skipped, err
 		}
 	}
@@ -172,10 +172,11 @@ func (sd Seeder) Choose(ctx context.Context) (Seed, []string, error) {
 		strings.Join(skipped, "; "))
 }
 
-// qualifies runs the checks every candidate must pass before it is held, and returns its
-// staleness and why it does not pass, or "": no live Editor, by the ledger, by the instance files
-// an open Editor keeps in its Library, or by a running Editor that has it as its project
-// (EditorOpen; (g) step 0; A49). A stale Library is current's to deal with.
+// qualifies runs the checks every candidate must pass before it is held, on dir, its Unity project
+// (pool.ProjectIn), and returns its staleness and why it does not pass, or "": no live Editor, by
+// the ledger, by the instance files an open Editor keeps in its Library, or by a running Editor
+// that has it as its project (EditorOpen; (g) step 0; A49). A stale Library is current's to deal
+// with.
 func (sd Seeder) qualifies(ctx context.Context, editors ledger.Ledger,
 	dir string) (Staleness, string, error) {
 	live, err := editors.LiveIn(sd.Proc, dir)
@@ -199,7 +200,8 @@ func (sd Seeder) qualifies(ctx context.Context, editors ledger.Ledger,
 	return st, "", nil
 }
 
-// current returns "" when seed, a candidate that qualifies with staleness st, may be cloned:
+// current returns "" when seed, a candidate that qualifies with staleness st and has its Unity
+// project in project (pool.Pool.Project), may be cloned:
 // its Library is current, or Refresher refreshed it and the check, run again, finds it current
 // ((g) step 1; #98). A slot's reimport_pending makes its refresh a cold import, and a refresh that
 // brings it current clears the flag, as the open that does the import does (A20; A39). Otherwise
@@ -209,7 +211,8 @@ func (sd Seeder) qualifies(ctx context.Context, editors ledger.Ledger,
 // Editor that could not be closed, is passed over without being given back, so that it stays
 // warming until this process has exited and no Editor is live in it ((f) transition 22). Only a
 // failure to read or write the seed or the pool is its error.
-func (sd Seeder) current(ctx context.Context, seed Seed, st Staleness) (string, error) {
+func (sd Seeder) current(ctx context.Context, seed Seed, st Staleness,
+	project string) (string, error) {
 	if !st.Stale() {
 		return "", nil
 	}
@@ -220,7 +223,8 @@ func (sd Seeder) current(ctx context.Context, seed Seed, st Staleness) (string, 
 	if err != nil {
 		return "", err
 	}
-	warnings, err := sd.Refresher.Refresh(ctx, seed.Path, pending)
+	dir := pool.ProjectIn(seed.Path, project)
+	warnings, err := sd.Refresher.Refresh(ctx, dir, pending)
 	for _, w := range warnings {
 		if sd.Warn != nil {
 			sd.Warn(w)
@@ -233,7 +237,7 @@ func (sd Seeder) current(ctx context.Context, seed Seed, st Staleness) (string, 
 	case err != nil:
 		why = "refreshing its stale Library failed: " + err.Error()
 	default:
-		st, err := CheckStaleness(ctx, sd.Git, seed.Path)
+		st, err := CheckStaleness(ctx, sd.Git, dir)
 		if err != nil {
 			return "", err
 		}
@@ -245,7 +249,7 @@ func (sd Seeder) current(ctx context.Context, seed Seed, st Staleness) (string, 
 		return why + "; it stays warming until the Editor is gone", nil
 	}
 	if seed.Slot != "" {
-		if _, err := pool.RevertNoise(ctx, sd.Git, seed.Path); err != nil {
+		if _, err := pool.RevertNoise(ctx, sd.Git, seed.Path, project); err != nil {
 			return "", err
 		}
 		dirty, err := pool.Dirty(ctx, sd.Git, seed.Path)

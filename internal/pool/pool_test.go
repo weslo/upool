@@ -55,6 +55,7 @@ func full(loc *time.Location) Pool {
 		SchemaVersion: SchemaVersion,
 		Repo:          repo.Path,
 		Base:          "main",
+		Project:       "Game",
 		Slots: []Slot{
 			{
 				Name:            "slot-1",
@@ -211,7 +212,7 @@ func TestGoldenHasExactlyTheContractKeys(t *testing.T) {
 	// The key lists are docs/contracts.md (e), the refresh_job object's from #38.
 	pool := object(t, data)
 	check("pool", pool,
-		"schema_version", "repo", "base", "slots", "agent_worktrees", "refresh_job")
+		"schema_version", "repo", "base", "project", "slots", "agent_worktrees", "refresh_job")
 	for i, raw := range array(t, pool["slots"]) {
 		slot := object(t, raw)
 		check("slot", slot, "name", "path", "state", "owner_pid", "owner_pid_start", "seed_head",
@@ -414,7 +415,7 @@ func TestVersionOneIsMigrated(t *testing.T) {
 }
 
 // A version-2 document, from before a slot had unconfirmed_expiries, reads with the count 0 and is
-// written at version 3 on its next update, with the count (A7; A50).
+// written at the current version on its next update, with the count (A7; A50).
 func TestVersionTwoIsMigrated(t *testing.T) {
 	home := tempDir(t)
 	writeFile(t, home, `{"schema_version":2,"repo":"/src/down","base":"main","slots":[{"name":`+
@@ -432,8 +433,8 @@ func TestVersionTwoIsMigrated(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := object(t, []byte(readFile(t, home)))
-	if got := string(doc["schema_version"]); got != "3" {
-		t.Errorf("schema_version after an update = %s, want 3", got)
+	if got := string(doc["schema_version"]); got != fmt.Sprint(SchemaVersion) {
+		t.Errorf("schema_version after an update = %s, want %d", got, SchemaVersion)
 	}
 	slot := object(t, array(t, doc["slots"])[0])
 	if got := string(slot["unconfirmed_expiries"]); got != "0" {
@@ -441,16 +442,56 @@ func TestVersionTwoIsMigrated(t *testing.T) {
 	}
 }
 
+// A version-3 document, from before the pool had project, reads with it "", the repository's
+// root, and is written at the current version on its next update, with it (A7; A51).
+func TestVersionThreeIsMigrated(t *testing.T) {
+	home := tempDir(t)
+	writeFile(t, home, `{"schema_version":3,"repo":"/src/down","base":"main","slots":[],`+
+		`"agent_worktrees":[],"refresh_job":null}`)
+	p, err := Load(home, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Project != "" || p.ProjectDir("/src/down") != "/src/down" {
+		t.Fatalf("project = %q, ProjectDir(/src/down) = %s, want \"\" and /src/down", p.Project,
+			p.ProjectDir("/src/down"))
+	}
+	if err := unchanged(home); err != nil {
+		t.Fatal(err)
+	}
+	doc := object(t, []byte(readFile(t, home)))
+	if got := string(doc["schema_version"]); got != fmt.Sprint(SchemaVersion) {
+		t.Errorf("schema_version after an update = %s, want %d", got, SchemaVersion)
+	}
+	if got := string(doc["project"]); got != `""` {
+		t.Errorf("project after an update = %s, want \"\"", got)
+	}
+}
+
+func TestProjectInJoinsTheProjectToTheCheckout(t *testing.T) {
+	for _, tt := range []struct{ dir, project, want string }{
+		{"/src/down", "", "/src/down"},
+		{"/src/down/.claude/worktrees/slot-1", "Game", "/src/down/.claude/worktrees/slot-1/Game"},
+		{"/src/down", "unity/Game", "/src/down/unity/Game"},
+	} {
+		if got := ProjectIn(tt.dir, tt.project); got != tt.want {
+			t.Errorf("ProjectIn(%s, %q) = %s, want %s", tt.dir, tt.project, got, tt.want)
+		}
+	}
+}
+
 func TestNewerSchemaVersionIsRefused(t *testing.T) {
 	home := tempDir(t)
 	// A newer upool may add keys too; the version is what the message is about.
-	doc := `{"schema_version":4,"repo":"/src/down","slots":[],"added_later":true}`
+	newer := fmt.Sprint(SchemaVersion + 1)
+	doc := `{"schema_version":` + newer + `,"repo":"/src/down","slots":[],"added_later":true}`
 	writeFile(t, home, doc)
 	check := func(op string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "schema_version 4") ||
+		if err == nil || !strings.Contains(err.Error(), "schema_version "+newer) ||
 			!strings.Contains(err.Error(), "upgrade upool") || !strings.Contains(err.Error(), shown) {
-			t.Errorf("%s error = %v, want %s, schema_version 4 and upgrade upool", op, err, shown)
+			t.Errorf("%s error = %v, want %s, schema_version %s and upgrade upool", op, err, shown,
+				newer)
 		}
 	}
 	_, err := Load(home, key)

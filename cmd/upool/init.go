@@ -21,11 +21,12 @@ import (
 )
 
 // initCommand is `upool init`, run from Terminal inside a Unity project's repository: it registers
-// the project as a pool and clones its first --slots slots, slot-1 from the main checkout and the
-// rest seeded as A19 says (docs/design.md, "One binary, a dozen commands, one JSON file per pool",
-// the `init` row; docs/contracts.md (f) transitions 1 and 2; A21), and adds upool's instruction
-// block to the repository's CLAUDE.md. It refuses an open Editor in the main checkout, which the
-// first slot seeds from; a stale Library there is refreshed before the first clone (#98).
+// the project as a pool, at the repository's root or in the folder .upool's project names (A51),
+// and clones its first --slots slots, slot-1 from the main checkout and the rest seeded as A19 says
+// (docs/design.md, "One binary, a dozen commands, one JSON file per pool", the `init` row;
+// docs/contracts.md (f) transitions 1 and 2; A21), and adds upool's instruction block to the
+// repository's CLAUDE.md. It refuses an open Editor in the main checkout, which the first slot
+// seeds from; a stale Library there is refreshed before the first clone (#98).
 var initCommand = command{
 	usage: "init [--slots N] [--json]",
 	setup: func(fs *flag.FlagSet) handler {
@@ -38,7 +39,8 @@ var initCommand = command{
 
 const (
 	// projectVersion is the file whose directory is a Unity project (docs/design.md, the
-	// configuration paragraph: project detection). upool pools a project at its repository's root.
+	// configuration paragraph: project detection). upool pools a project at its repository's
+	// root, or in the folder .upool's project names (A51).
 	projectVersion = "ProjectSettings/ProjectVersion.txt"
 	// worktreesLine is the line init adds to .gitignore, so that slots under .claude/worktrees are
 	// ignored (docs/contracts.md (g) Clone recipe, the preconditions).
@@ -82,6 +84,9 @@ type initReport struct {
 	// or origin_head or current_branch when none did (A17).
 	Base       string `json:"base,omitempty"`
 	BaseSource string `json:"base_source,omitempty"`
+	// Project is the Unity project's folder in the repository, as .upool's project gives it, and
+	// absent for a project at the root (A51).
+	Project string `json:"project,omitempty"`
 	// GitignoreUpdated is true when init added .claude/worktrees/ to .gitignore, and false when
 	// git already ignored it.
 	GitignoreUpdated bool `json:"gitignore_updated"`
@@ -154,6 +159,10 @@ func (r initReport) Human() string {
 		lines = append(lines, worktreesLine+" is already ignored")
 	}
 	lines = append(lines, fmt.Sprintf("base is %s, %s", r.Base, describeBase(r.BaseSource)))
+	if r.Project != "" {
+		lines = append(lines, fmt.Sprintf("the Unity project is %s, from .upool",
+			pool.ProjectIn(r.Repo, r.Project)))
+	}
 	if r.RepoFileWritten {
 		f := r.repoFile
 		lines = append(lines, fmt.Sprintf("wrote .upool: ready = %d, max_slots = %d, "+
@@ -222,7 +231,12 @@ func initRepo(inv *invocation, n int) (any, []string, error) {
 		return nil, nil, fmt.Errorf("upool init runs inside a Unity project's git repository: %w",
 			err)
 	}
-	if err := checkProject(ctx, g, repo); err != nil {
+	cfg, err := config.Load(config.Inputs{Getenv: inv.getenv, Repo: repo, Home: inv.home})
+	if err != nil {
+		return nil, nil, err
+	}
+	project := cfg.Project.Value
+	if err := checkProject(ctx, g, repo, project); err != nil {
 		return nil, nil, err
 	}
 	if err := checkHomeReachable(inv.home); err != nil {
@@ -248,19 +262,21 @@ func initRepo(inv *invocation, n int) (any, []string, error) {
 		if r.Retired, warnings, err = retireAgentFiles(ctx, g, repo); err != nil {
 			return nil, nil, err
 		}
+		if w, err := projectMoved(inv.home, reg.Key, project); err != nil || w != "" {
+			if err != nil {
+				return nil, warnings, err
+			}
+			warnings = append(warnings, w)
+		}
 		if r.Hooks, err = hooks.apply(); err != nil {
 			return nil, warnings, err
 		}
 		return r, r.checkDocuments(ctx, inv, warnings), nil
 	}
-	if err := checkLibraryUntracked(ctx, g, repo); err != nil {
+	if err := checkLibraryUntracked(ctx, g, repo, project); err != nil {
 		return nil, nil, err
 	}
-	if err := checkEditorClosed(repo, inv.checker()); err != nil {
-		return nil, nil, err
-	}
-	cfg, err := config.Load(config.Inputs{Getenv: inv.getenv, Repo: repo, Home: inv.home})
-	if err != nil {
+	if err := checkEditorClosed(pool.ProjectIn(repo, project), inv.checker()); err != nil {
 		return nil, nil, err
 	}
 	if n < 1 || n > cfg.MaxSlots.Value {
@@ -268,7 +284,7 @@ func initRepo(inv *invocation, n int) (any, []string, error) {
 			"set in %s or ~/.config/upool/config.toml", n, cfg.MaxSlots.Value,
 			config.RepoPath(repo))
 	}
-	r := initReport{Repo: repo}
+	r := initReport{Repo: repo, Project: project}
 	if r.Base, r.BaseSource, err = resolveBase(ctx, g, repo, cfg.Base); err != nil {
 		return nil, nil, err
 	}
@@ -292,7 +308,7 @@ func initRepo(inv *invocation, n int) (any, []string, error) {
 	if r.RepoFileWritten, err = config.WriteRepoFile(repo, r.repoFile); err != nil {
 		return nil, nil, err
 	}
-	key, existing, err := createPool(ctx, inv.home, repo, r.Base)
+	key, existing, err := createPool(ctx, inv.home, repo, r.Base, project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -336,10 +352,13 @@ func (r *initReport) checkDocuments(ctx context.Context, inv *invocation,
 	return warnings
 }
 
-// checkProject refuses repo unless it is a Unity project at its root. A project in a subdirectory
-// is named in the message, since that is the likeliest reason for the refusal.
-func checkProject(ctx context.Context, g git.Client, repo string) error {
-	file := filepath.Join(repo, filepath.FromSlash(projectVersion))
+// checkProject refuses repo unless its Unity project is where project, .upool's project, says:
+// in that folder, or at the root when project is "" (A51). A project at the root that is missing
+// is looked for below it, and one found there is named in the message, with the line .upool needs
+// to pool it, since that is the likeliest reason for the refusal; init does not write the line.
+func checkProject(ctx context.Context, g git.Client, repo, project string) error {
+	dir := pool.ProjectIn(repo, project)
+	file := filepath.Join(dir, filepath.FromSlash(projectVersion))
 	info, err := os.Stat(file)
 	if err == nil && info.Mode().IsRegular() {
 		return nil
@@ -347,24 +366,51 @@ func checkProject(ctx context.Context, g git.Client, repo string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("checking for %s: %w", file, err)
 	}
+	if project != "" {
+		return fmt.Errorf("%s is not a Unity project: it has no %s, and %s names it as the "+
+			"project (project = %q)", dir, projectVersion, config.RepoPath(repo), project)
+	}
 	nested, err := g.LsFiles(ctx, repo, ":(glob)**/"+projectVersion)
 	if err != nil {
 		return err
 	}
 	if len(nested) > 0 {
-		project := filepath.Join(repo, filepath.FromSlash(path.Dir(path.Dir(nested[0]))))
+		folder := path.Dir(path.Dir(nested[0]))
 		return fmt.Errorf("the Unity project %s is not at the root of its git repository, %s: "+
-			"upool pools only a project at the root", project, repo)
+			"to pool it, add project = %q to %s, then run upool init again",
+			filepath.Join(repo, filepath.FromSlash(folder)), repo, folder, config.RepoPath(repo))
 	}
 	return fmt.Errorf("%s is not a Unity project: it has no %s", repo, projectVersion)
 }
 
-// checkLibraryUntracked refuses repo if git tracks anything under Library/: Unity's own check, and
-// a precondition of resetting slots with `git clean -fd`, which keeps Library/ only because it is
-// ignored (docs/design.md, "Slot lifecycle: seed only from a Library current at HEAD, refresh on
-// handout, reset without `-x`").
-func checkLibraryUntracked(ctx context.Context, g git.Client, repo string) error {
-	tracked, err := g.LsFiles(ctx, repo, "Library/")
+// projectMoved returns a warning when .upool's project, project, is not the folder the registered
+// pool key records in its state.json: init reads it once, when it creates the pool, as it does
+// base, so a change made since takes effect only once the pool is made again (A51).
+func projectMoved(home, key, project string) (string, error) {
+	p, err := pool.Load(home, key)
+	if err != nil || p.Repo == "" || p.Project == project {
+		return "", err
+	}
+	return fmt.Sprintf(".upool's project is %s, but the pool was registered with %s, which it "+
+		"keeps: to pool the project in %s, run upool deinit, then upool init", describeProject(
+		project), describeProject(p.Project), describeProject(project)), nil
+}
+
+// describeProject names a project folder for a message: quoted, or the repository's root for "".
+func describeProject(project string) string {
+	if project == "" {
+		return "the repository's root"
+	}
+	return fmt.Sprintf("%q", project)
+}
+
+// checkLibraryUntracked refuses repo if git tracks anything under the Library/ of its Unity
+// project, in project (pool.ProjectIn): Unity's own check, and a precondition of resetting slots
+// with `git clean -fd`, which keeps Library/ only because it is ignored (docs/design.md, "Slot
+// lifecycle: seed only from a Library current at HEAD, refresh on handout, reset without `-x`").
+func checkLibraryUntracked(ctx context.Context, g git.Client, repo, project string) error {
+	library := path.Join(project, "Library")
+	tracked, err := g.LsFiles(ctx, repo, library+"/")
 	if err != nil {
 		return err
 	}
@@ -375,24 +421,25 @@ func checkLibraryUntracked(ctx context.Context, g git.Client, repo string) error
 	if len(tracked) == 1 {
 		files = "file"
 	}
-	return fmt.Errorf("git tracks %d %s under Library/ in %s, such as %s: untrack Library/ "+
-		"(git rm -r --cached Library) and ignore it, since Unity regenerates it",
-		len(tracked), files, repo, tracked[0])
+	return fmt.Errorf("git tracks %d %s under %s/ in %s, such as %s: untrack %s/ "+
+		"(git rm -r --cached %s) and ignore it, since Unity regenerates it",
+		len(tracked), files, library, repo, tracked[0], library, library)
 }
 
-// checkEditorClosed refuses repo while an Editor has it open, as seeds are judged: by the instance
+// checkEditorClosed refuses the Unity project at dir, the main checkout's, while an Editor has it
+// open, as seeds are judged: by the instance
 // file in its Library naming a running Editor, or by a running Editor that has it as its project
 // (clone.EditorOpen; docs/design.md, "Slot lifecycle: seed only from a Library current at HEAD,
 // refresh on handout, reset without `-x`"). A file a terminated Editor left does not count (A45;
 // #243; A49; #255).
-func checkEditorClosed(repo string, procs proc.Checker) error {
-	why, err := clone.EditorOpen(repo, procs)
+func checkEditorClosed(dir string, procs proc.Checker) error {
+	why, err := clone.EditorOpen(dir, procs)
 	if err != nil {
 		return err
 	}
 	if why != "" {
 		return fmt.Errorf("the Unity Editor has %s open (%s): quit it, then run upool init again",
-			repo, why)
+			dir, why)
 	}
 	return nil
 }
@@ -407,20 +454,21 @@ func refreshLibrary(ctx context.Context, inv *invocation, g git.Client, repo str
 	cfg config.Config) ([]string, error) {
 	const fix = "open the project in Unity, let it finish importing and compiling, quit it, " +
 		"then run upool init again"
-	s, err := clone.CheckStaleness(ctx, g, repo)
+	dir := pool.ProjectIn(repo, cfg.Project.Value)
+	s, err := clone.CheckStaleness(ctx, g, dir)
 	if err != nil || !s.Stale() {
 		return nil, err
 	}
-	warnings, err := seedRefresher(inv, cfg).Refresh(ctx, repo, false)
+	warnings, err := seedRefresher(inv, cfg).Refresh(ctx, dir, false)
 	if err != nil {
 		return warnings, fmt.Errorf("the Library in %s is stale: %s, and refreshing it failed: "+
-			"%v: %s", repo, s.Reason(), err, fix)
+			"%v: %s", dir, s.Reason(), err, fix)
 	}
-	if s, err = clone.CheckStaleness(ctx, g, repo); err != nil || !s.Stale() {
+	if s, err = clone.CheckStaleness(ctx, g, dir); err != nil || !s.Stale() {
 		return warnings, err
 	}
 	return warnings, fmt.Errorf("the Library in %s is still stale after its refresh: %s: %s",
-		repo, s.Reason(), fix)
+		dir, s.Reason(), fix)
 }
 
 // resolveBase returns the pool's base and where it came from: the configured base if a layer set
@@ -491,12 +539,13 @@ func ignoreWorktrees(ctx context.Context, g git.Client, repo string) (bool, erro
 	return true, nil
 }
 
-// createPool creates ~/.upool/pools/<repo-key>/state.json for repo, with its base and no slots
-// (docs/contracts.md (e) State schemas), and returns the key and the slots the pool already has.
-// A state.json already there for repo is kept as it is: the key is derived from the path so that
-// init finds an existing pool again after the registry is lost (A7). One that belongs to another
-// repository is refused, since the two would share a pool.
-func createPool(ctx context.Context, home, repo, base string) (key string,
+// createPool creates ~/.upool/pools/<repo-key>/state.json for repo, with its base, its Unity
+// project's folder and no slots (docs/contracts.md (e) State schemas), and returns the key and the
+// slots the pool already has. A state.json already there for repo is kept as it is: the key is
+// derived from the path so that init finds an existing pool again after the registry is lost (A7).
+// One that belongs to another repository is refused, since the two would share a pool, and so is
+// one whose project is another folder, since its slots' Libraries are in that one (A51).
+func createPool(ctx context.Context, home, repo, base, project string) (key string,
 	slots []existingSlot, err error) {
 	canonical, err := paths.Key(repo)
 	if err != nil {
@@ -505,7 +554,7 @@ func createPool(ctx context.Context, home, repo, base string) (key string,
 	key = registry.Key(canonical)
 	err = pool.Update(ctx, home, key, func(p *pool.Pool) error {
 		if p.Repo == "" {
-			p.Repo, p.Base = repo, base
+			p.Repo, p.Base, p.Project = repo, base, project
 			return nil
 		}
 		existing, err := paths.Key(p.Repo)
@@ -515,6 +564,11 @@ func createPool(ctx context.Context, home, repo, base string) (key string,
 		if existing != canonical {
 			return fmt.Errorf("~/.upool/pools/%s/state.json is the pool of %s, not %s", key,
 				p.Repo, repo)
+		}
+		if p.Project != project {
+			return fmt.Errorf("~/.upool/pools/%s/state.json pools the Unity project in %s, but "+
+				".upool's project is %s: set project back, or run upool deinit, then upool init",
+				key, describeProject(p.Project), describeProject(project))
 		}
 		for _, s := range p.Slots {
 			slots = append(slots, existingSlot{Name: s.Name, State: s.State})

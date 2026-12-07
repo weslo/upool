@@ -21,16 +21,17 @@ const vcsDoctorTimeout = 30 * time.Second
 const vcsFixers = "unity vcs doctor --fix and unity vcs merge-setup would act on these; upool " +
 	"runs neither, since the repository's VCS set-up is its owner's (A35)"
 
-// vcsChecks reports the repository's VCS set-up as `unity vcs doctor <repo>` sees it, check-only
+// vcsChecks reports the repository's VCS set-up as `unity vcs doctor <project>` sees it, project
+// the main checkout's Unity project (pool.ProjectIn; A51), check-only
 // (docs/design.md, "Lanes: scripts in parallel, scenes one at a time, `.meta` never
 // regenerated"; A35). Each finding warns, with its code, its severity and its message, and a last
 // line names the commands that would act on them; a report with no findings passes. Without unity
 // on PATH, or when the call fails, it warns and says why: the set-up is the owner's to change, so
 // nothing here fails doctor.
-func vcsChecks(ctx context.Context, inv *invocation, repo string) []doctorCheck {
+func vcsChecks(ctx context.Context, inv *invocation, project string) []doctorCheck {
 	ctx, cancel := context.WithTimeout(ctx, vcsDoctorTimeout)
 	defer cancel()
-	findings, err := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}.VCSDoctor(ctx, repo)
+	findings, err := unity.Client{Runner: unity.Exec{}, Env: inv.environ()}.VCSDoctor(ctx, project)
 	switch {
 	case errors.Is(err, unity.ErrNoUnity):
 		return []doctorCheck{{checkVCS, checkWarn,
