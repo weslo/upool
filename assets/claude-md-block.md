@@ -7,8 +7,9 @@ checkout with a warm Library under `.claude/worktrees/slot-N`.
   its path; `upool release` hands it back.
 - `upool which` prints the path of the slot your working directory is in, and exits 1 outside
   every slot. Run it rather than assume where you are.
-- `UNITY_PROJECT_PATH` is exported and names your slot. Pass it positionally to `unity test`,
-  `run`, `build`, `close` and `cache key`, which take the project as an argument:
+- `UNITY_PROJECT_PATH` is exported and names your slot's Unity project: the slot itself, or the
+  folder in it that `project` names in the repository's `.upool`. Pass it positionally to
+  `unity test`, `run`, `build`, `close` and `cache key`, which take the project as an argument:
   `unity test "$UNITY_PROJECT_PATH" --mode EditMode`.
 - Open your slot's Editor with `upool open`, headless by default for imports, builds and tests, or
   `upool open --gui` for play mode and captures; close it with `upool close`.
