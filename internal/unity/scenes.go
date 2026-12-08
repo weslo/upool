@@ -1,6 +1,7 @@
 package unity
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,10 +149,18 @@ func verbatim(s string) string {
 }
 
 // eval runs `unity command eval <code>` against the slot at slot, bounded by SaveTimeout, and
-// returns the string the code returned: data.result.result in the reply
-// (testdata/captures/unity/command-eval-first-call.json). what names the call in a timeout's
-// message. A reply that failed is Reply.Err's failure; one whose code did not succeed, or returned
-// no string, is a failure carrying the reply's result.
+// returns the string the code returned. what names the call in a timeout's message. The reply
+// holds that string in one of two places (#305):
+//
+//   - data.result itself, as Pipeline 1.0.1 replies
+//     (testdata/captures/unity/command-eval-scenes-pipeline-1.0.1.json). There a code that does not
+//     compile, or throws, fails the whole reply (command-eval-compile-error-pipeline-1.0.1.json,
+//     command-eval-exception-pipeline-1.0.1.json), which Reply.Err reports;
+//   - data.result.result, beside data.result.success, as the recorded reply of an earlier Pipeline
+//     has it (command-eval-first-call.json).
+//
+// A reply that failed is Reply.Err's failure; one whose code did not succeed, or that holds no
+// string in either place, is a failure carrying the reply's data.
 func (c Client) eval(ctx context.Context, slot, what, code string) (string, error) {
 	var reply Reply
 	err := bounded(ctx, "unity command eval "+slot+", "+what+",", func(ctx context.Context) error {
@@ -165,18 +174,45 @@ func (c Client) eval(ctx context.Context, slot, what, code string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	var data struct {
-		Result struct {
-			Success bool            `json:"success"`
-			Result  json.RawMessage `json:"result"`
-		} `json:"result"`
+	if returned, ok := evalResult(reply.Response.Data); ok {
+		return returned, nil
 	}
-	var returned string
-	if json.Unmarshal(reply.Response.Data, &data) != nil || !data.Result.Success ||
-		json.Unmarshal(data.Result.Result, &returned) != nil {
-		return "", output.Fail(output.CodeCommandFailed,
-			"unity command eval %s, %s, returned no string: %s", slot, what,
-			reply.Response.Data)
+	return "", output.Fail(output.CodeCommandFailed,
+		"unity command eval %s, %s, returned no string: %s", slot, what, reply.Response.Data)
+}
+
+// evalResult returns the string an eval's code returned from data, the reply's data, in either
+// place eval names, and whether there was one.
+func evalResult(data json.RawMessage) (string, bool) {
+	var reply struct {
+		Result json.RawMessage `json:"result"`
 	}
-	return returned, nil
+	if json.Unmarshal(data, &reply) != nil {
+		return "", false
+	}
+	if returned, ok := jsonString(reply.Result); ok {
+		return returned, true
+	}
+	var wrapped struct {
+		Success bool            `json:"success"`
+		Result  json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(reply.Result, &wrapped) != nil || !wrapped.Success {
+		return "", false
+	}
+	return jsonString(wrapped.Result)
+}
+
+// jsonString returns raw as the string it encodes, and whether it encodes one: null, a number or
+// an object does not, nor does nothing at all.
+func jsonString(raw json.RawMessage) (string, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
 }

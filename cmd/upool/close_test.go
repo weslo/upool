@@ -45,6 +45,16 @@ func evalReply(returned string) fake.Reply {
 		Replace: []string{`"result": "6000.4.11f1"`, `"result": ` + string(quoted)}}
 }
 
+// evalReply101 is evalReply on Pipeline 1.0.1, whose eval reply holds the code's string as
+// data.result itself: testdata/captures/unity/command-eval-scenes-pipeline-1.0.1.json, its listing
+// replaced by returned (#305).
+func evalReply101(returned string) fake.Reply {
+	quoted, _ := json.Marshal(returned) // a string always encodes
+	return fake.Reply{Capture: "command-eval-scenes-pipeline-1.0.1.json",
+		Vars:    []pathvars.Var{{Name: "repo", Path: "/repo"}},
+		Replace: []string{`"result": "0\t\n"`, `"result": ` + string(quoted)}}
+}
+
 // The fake's replies to the scene listing, to save_all and to `unity close`. titledScenes lists one
 // scene, the save_all capture's, which has a path and unsaved changes.
 var (
@@ -164,6 +174,24 @@ func TestCloseSkipsScenesWithNoPath(t *testing.T) {
 		!strings.HasPrefix(r.stderr, want) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and stderr starting\n%s", r.code, r.stdout,
 			r.stderr, want)
+	}
+	checkCloseCalls(t, p, u, listingArgs, savingArgs("Assets/A.unity"),
+		[]string{"close", p.slot("slot-1"), "--format", "json"})
+	checkEditors(t, p)
+}
+
+// On Pipeline 1.0.1, whose eval reply holds the code's string as data.result itself, close reads
+// the listing and the one-scene save as it does an earlier Pipeline's: it skips the Untitled scene,
+// saves the other alone and closes, with no fallback to save_all. On M7 check 13's run every close
+// warned that it could not list the scenes, and saved them all (#305).
+func TestCloseReadsPipeline101Replies(t *testing.T) {
+	p, u, _ := closePool(t, evalReply101("1\tAssets/A.unity\n0\t\n"), evalReply101("saved"),
+		closeReply)
+	r := runInSlot1(t, p, procsAlive(), func() time.Time { return clock }, "close")
+	if r.code != output.ExitOK || r.stdout != "saved and closed slot-1's Editor, process 10648\n" ||
+		strings.Contains(r.stderr, "could not list") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 0, the scene saved alone, and no fallback",
+			r.code, r.stdout, r.stderr)
 	}
 	checkCloseCalls(t, p, u, listingArgs, savingArgs("Assets/A.unity"),
 		[]string{"close", p.slot("slot-1"), "--format", "json"})

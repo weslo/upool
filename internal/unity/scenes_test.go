@@ -18,10 +18,13 @@ import (
 )
 
 // The tests of the scene listing and the one-scene save `upool close` runs before it closes an
-// Editor (#280), through the fake unity. Neither reply has been captured from a real Editor yet
-// (testdata/README.md, the pending rows), so the fake replays the captured reply of an eval,
-// testdata/captures/unity/command-eval-first-call.json, with the string upool's code returns in
-// place of the one that eval's code returned: the envelope is the CLI's, the value upool's own.
+// Editor (#280), through the fake unity. An eval's reply comes in two shapes (#305): an earlier
+// Pipeline's, testdata/captures/unity/command-eval-first-call.json, and Pipeline 1.0.1's, whose
+// scene listing on a headless Editor with an Untitled scene alone is
+// command-eval-scenes-pipeline-1.0.1.json. For any other listing, and for the one-scene save,
+// which no capture records yet (testdata/README.md, the pending rows), the fake replays one of
+// those replies with the string upool's code returns in place of the one recorded: the envelope
+// is the CLI's, the value upool's own.
 
 // evalReply is the captured eval reply with returned as the string its code returned.
 func evalReply(t *testing.T, returned string) fake.Reply {
@@ -32,6 +35,18 @@ func evalReply(t *testing.T, returned string) fake.Reply {
 	}
 	return fake.Reply{Capture: "command-eval-first-call.json",
 		Replace: []string{`"result": "6000.4.11f1"`, `"result": ` + string(quoted)}}
+}
+
+// evalReply101 is Pipeline 1.0.1's captured eval reply, its result the bare string, with returned
+// as that string (#305).
+func evalReply101(t *testing.T, returned string) fake.Reply {
+	t.Helper()
+	quoted, err := json.Marshal(returned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fake.Reply{Capture: "command-eval-scenes-pipeline-1.0.1.json",
+		Replace: []string{`"result": "0\t\n"`, `"result": ` + string(quoted)}}
 }
 
 // mainThreadTimeout is the first-call timeout of an eval on a freshly opened GUI Editor, whose
@@ -87,6 +102,72 @@ func TestListScenesReadsEachScenesPathAndChanges(t *testing.T) {
 		t.Errorf("ListScenes = %+v, want %+v", scenes, want)
 	}
 	checkEvalCalls(t, calls, 1, slot, listScenesCode)
+}
+
+// Pipeline 1.0.1's eval reply holds the code's string as data.result itself, not under
+// data.result.result: ListScenes reads it as captured, a headless Editor's one Untitled scene, and
+// as any other listing, and SaveScene reads its "saved" (#305).
+func TestScenesReadPipeline101Replies(t *testing.T) {
+	var scenes []OpenScene
+	list := func(c Client, slot string) error {
+		var err error
+		scenes, err = c.ListScenes(context.Background(), slot)
+		return err
+	}
+	calls, slot, err := evalIn(t, list,
+		fake.Reply{Capture: "command-eval-scenes-pipeline-1.0.1.json"})
+	if want := []OpenScene{{Path: "", Dirty: false}}; err != nil || !slices.Equal(scenes, want) {
+		t.Errorf("ListScenes = %+v, %v; want %+v", scenes, err, want)
+	}
+	checkEvalCalls(t, calls, 1, slot, listScenesCode)
+
+	_, _, err = evalIn(t, list, evalReply101(t, "1\tAssets/A.unity\n0\t\n"))
+	if want := []OpenScene{{Path: "Assets/A.unity", Dirty: true}, {Path: "", Dirty: false}}; err !=
+		nil || !slices.Equal(scenes, want) {
+		t.Errorf("ListScenes = %+v, %v; want %+v", scenes, err, want)
+	}
+
+	_, _, err = evalIn(t, func(c Client, slot string) error {
+		return c.SaveScene(context.Background(), slot, "Assets/A.unity")
+	}, evalReply101(t, "saved"))
+	if err != nil {
+		t.Errorf("SaveScene: %v, want it saved", err)
+	}
+}
+
+// On Pipeline 1.0.1 an eval whose code does not compile, or throws, fails the whole reply, exit 6,
+// so ListScenes fails with the CLI's own message rather than reading a result; and a reply whose
+// result is no string, null or a number, is no listing, not an empty one (#305).
+func TestListScenesRefusesPipeline101ReplyThatIsNoListing(t *testing.T) {
+	list := func(c Client, slot string) error {
+		_, err := c.ListScenes(context.Background(), slot)
+		return err
+	}
+	for _, tc := range []struct {
+		name  string
+		reply fake.Reply
+		want  string
+	}{
+		{"compile error", fake.Reply{Capture: "command-eval-compile-error-pipeline-1.0.1.json",
+			Exit: 6}, "COMPILATION_ERROR"},
+		{"exception", fake.Reply{Capture: "command-eval-exception-pipeline-1.0.1.json", Exit: 6},
+			"RUNTIME_EXCEPTION"},
+		{"null", fake.Reply{Capture: "command-eval-scenes-pipeline-1.0.1.json",
+			Replace: []string{`"result": "0\t\n"`, `"result": null`}}, "returned no string"},
+		{"a number", fake.Reply{Capture: "command-eval-scenes-pipeline-1.0.1.json",
+			Replace: []string{`"result": "0\t\n"`, `"result": 7`}}, "returned no string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := evalIn(t, list, tc.reply)
+			var f *output.Failure
+			var timedOut *TimedOutError
+			if !errors.As(err, &f) || f.Code() != output.CodeCommandFailed ||
+				errors.As(err, &timedOut) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ListScenes: %v, want a failure naming %q that is not a timeout", err,
+					tc.want)
+			}
+		})
+	}
 }
 
 // A listing that meets the main-thread timeout is asked once more, since it changes nothing (A29);
