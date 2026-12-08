@@ -1,0 +1,12 @@
+{
+  "success": false,
+  "command": "unity command eval",
+  "data": null,
+  "errors": [
+    {
+      "code": "COMMAND_FAILED",
+      "message": "Pipeline server returned 400 Bad Request: Command Execution Failed. COMPILATION_ERROR: Compilation Failed: 1 error(s)\nline 1, col 7: error CS0103: The name 'upoolUndefinedName' does not exist in the current context"
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,12 @@
+{
+  "success": false,
+  "command": "test",
+  "data": null,
+  "errors": [
+    {
+      "code": "COMMAND_FAILED",
+      "message": "The project at \"${repo}\" is already open in a running Editor (PID 33045). Close it and run the command again."
+    }
+  ],
+  "warnings": []
+}

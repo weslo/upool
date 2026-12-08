@@ -203,7 +203,7 @@ Claude Code's documentation, not measured here, caps a hook's context at 10,000 
 | `recompile` | yes | — | S§2 T6.4; `unity/recompile-up-to-date.json` |
 | `list`, `job`, `mcp` | yes, per the beta.13 release notes; not measured | — | D-intro; D-editors |
 | `open` | yes, per the release notes; not measured (the spike always passed the path) | positional `<path>` | D-intro; S§8 C.1; `unity/open-gui.json` |
-| `test` | **no**: from `/tmp` with the variable set, `COMMAND_FAILED: Not a Unity project (ProjectVersion.txt not found at /private/tmp).`, exit 6 | positional `[project]`; `unity test <path> --mode EditMode` works | S§2 T6.6; `unity/test-not-a-unity-project.json`, `unity/test-positional.json` |
+| `test` | **no**: from `/tmp` with the variable set, `COMMAND_FAILED: Not a Unity project (ProjectVersion.txt not found at /private/tmp).`, exit 6 | positional `[project]`; `unity test <path> --mode EditMode` works. It refuses a project an Editor has open: `COMMAND_FAILED`, "The project at … is already open in a running Editor (PID …). Close it and run the command again.", exit 6, so a session closes its Editor before it tests this way (#307) | S§2 T6.6; `unity/test-not-a-unity-project.json`, `unity/test-positional.json`; `unity/test-editor-open.json` |
 | `run` | **no**: same error, exit 6 | positional `[project]`; `unity run <path> --command <name>` reaches a live Editor instead of booting one | S§8 B.3; `unity/run-not-a-unity-project.json` |
 | `build` | **no**: same error | positional `[project]`; no `--project-path` | S§8 B.3; `evidence/unity-projections/build-not-a-unity-project.json` |
 | `close` | not tested with the variable | positional `<project>`, required; hit the right PID with two GUI and with three headless Editors. Without `--force` it cannot close an Editor in the middle of a cold import, which has no graceful-close channel (exit 6, `PROJECTS_CLOSE_UNREACHABLE`); `--force` closes it (A40). Sent as soon as a headless Editor of a main checkout was ready, it timed out after 30 s and left the Editor running (exit 6, `PROJECTS_CLOSE_TIMEOUT`); sent again later, it closed it (A48) | S§8 B.5, C.6; D-editors; `unity/close-gui.json`; `unity/close-unreachable.json`; `unity/close-force-unreachable.json`; `unity/close-timeout.json` |
@@ -298,10 +298,18 @@ by this table's code mapping (#280):
   likely cause unless the ledger records the Editor as headless. `save_all` takes no parameters
   (`unity/command-list-query-save.json`), so it cannot be told to pass a scene over: upool lists
   the open scenes first, with `unity command eval`, and when one has no path it saves the others
-  one at a time, also with `eval` (A48, as amended). Neither eval's reply from a real Editor is
-  captured yet (command-eval-scenes-untitled.json and command-eval-save-scene.json, **pending**);
-  the tests replay `unity/command-eval-first-call.json` with the string upool's code returns in
-  place of that eval's.
+  one at a time, also with `eval` (A48, as amended). An eval's reply holds the string its code
+  returned in one of two places: `data.result` itself on Pipeline 1.0.1
+  (`unity/command-eval-scenes-pipeline-1.0.1.json`, the listing on a headless Editor with an
+  Untitled scene alone), and `data.result.result`, beside `data.result.success`, on the earlier
+  Pipeline of `unity/command-eval-first-call.json`; upool reads both (#305). On 1.0.1 a code that
+  does not compile, or throws, fails the whole reply, `COMMAND_FAILED` with exit 6, naming
+  `COMPILATION_ERROR` or `RUNTIME_EXCEPTION`
+  (`unity/command-eval-compile-error-pipeline-1.0.1.json`,
+  `unity/command-eval-exception-pipeline-1.0.1.json`), which `Reply.Err` reports. Neither
+  eval's reply on a GUI Editor with a scene that has a path is captured yet
+  (command-eval-scenes-untitled.json and command-eval-save-scene.json, **pending**); the tests
+  replay the two recorded replies with the string upool's code returns in place of theirs.
 
 ### upool's own exit codes
 

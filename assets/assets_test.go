@@ -109,6 +109,8 @@ func TestSkillSaysHowToDriveUnityInASlot(t *testing.T) {
 	for _, want := range []string{
 		"`UNITY_PROJECT_PATH`",
 		"`unity test`, `run`, `build`, `close` and `cache key` ignore the variable",
+		"`unity test` refuses a project an Editor has open",
+		"Close your slot's Editor with `upool close` before you run tests that way",
 		"`unity command save_all` before `unity close \"$UNITY_PROJECT_PATH\"`",
 		"Never hand-edit scene or prefab YAML",
 		"while a live Editor is reachable",

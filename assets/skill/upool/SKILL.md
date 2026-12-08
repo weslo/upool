@@ -23,6 +23,10 @@ prints the slot your working directory is in, and exits 1 outside every slot.
   unity cache key "$UNITY_PROJECT_PATH"
   ```
 
+- `unity test` refuses a project an Editor has open ("is already open in a running Editor").
+  Close your slot's Editor with `upool close` before you run tests that way, and reopen it with
+  `upool open` afterwards if the work needs it.
+
 ## Save, then close
 
 Run `unity command save_all` before `unity close "$UNITY_PROJECT_PATH"`. `close` exits without

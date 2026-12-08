@@ -32,8 +32,8 @@ const deinitUsage = "deinit [--yes] [--json]"
 // the slots and the clean subagent worktrees with `git worktree remove`, without --force, the
 // pool's state and registry entry, and what init installed in the project: upool's hook handlers,
 // as init recognises them (A24; A26), and .upool, with the skill and the instruction blocks an
-// earlier upool's init installed, from files git does not track (A43). The .gitignore line, every
-// branch and upool itself stay.
+// earlier upool's init installed, from files git does not track (A43; #306). The .gitignore line,
+// a tracked .upool, every branch and upool itself stay.
 var deinitCommand = command{
 	usage: deinitUsage,
 	setup: func(fs *flag.FlagSet) handler {
@@ -61,6 +61,9 @@ type deinitReport struct {
 	KeptAgents []keptAgent      `json:"kept_agents"`
 	// Files are what deinit takes out of the project.
 	Files []deinitFile `json:"files"`
+	// KeptRepoFile is the repository's .upool when git tracks it, which deinit leaves as it is
+	// (#306), and absent otherwise.
+	KeptRepoFile string `json:"kept_repo_file,omitempty"`
 
 	// stateRemoved is whether --yes removed State and the registry entry.
 	stateRemoved bool
@@ -144,6 +147,10 @@ func (r deinitReport) Human() string {
 	}
 	for _, k := range r.KeptAgents {
 		lines = append(lines, fmt.Sprintf("  leaving agent worktree %s: %s", k.Path, k.Why))
+	}
+	if r.KeptRepoFile != "" {
+		lines = append(lines, "  keeping "+r.KeptRepoFile+", which git tracks: it is the "+
+			"repository's, so take it out in a commit if no pool should read it")
 	}
 	lines = append(lines, "  keeping the "+worktreesLine+" line in .gitignore, every branch, "+
 		"and upool itself")
@@ -409,7 +416,9 @@ func (d deiniter) alive(pid int, start *time.Time) (bool, error) {
 // change to .claude/settings.local.json, and warnings. An instruction file whose markers do not
 // pair is refused before anything is changed. A block or a skill an earlier upool wrote into a file
 // git tracks is left, with a warning naming it, since deinit never writes into a tracked file, and
-// a SKILL.md is upool's only when its front matter names the upool skill (A43; #230).
+// a SKILL.md is upool's only when its front matter names the upool skill (A43; #230). A .upool git
+// tracks is the repository's, committed for its settings or for the project's folder that pools it
+// (A51), and is left too, in r.KeptRepoFile (#306).
 func (d deiniter) planFiles(ctx context.Context, r *deinitReport) (registration, []string,
 	error) {
 	var warnings []string
@@ -480,7 +489,15 @@ func (d deiniter) planFiles(ctx context.Context, r *deinitReport) (registration,
 	}
 	repoFile := config.RepoPath(d.top)
 	if _, err := os.Lstat(repoFile); err == nil {
-		r.Files = append(r.Files, deinitFile{Path: repoFile, What: "repo_file"})
+		isTracked, err := tracked(ctx, d.g, d.top, filepath.Base(repoFile))
+		if err != nil {
+			return registration{}, nil, err
+		}
+		if isTracked {
+			r.KeptRepoFile = repoFile
+		} else {
+			r.Files = append(r.Files, deinitFile{Path: repoFile, What: "repo_file"})
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return registration{}, nil, fmt.Errorf("checking %s: %w", repoFile, err)
 	}

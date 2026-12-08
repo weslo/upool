@@ -14,6 +14,7 @@ import (
 
 	"github.com/weslo/upool/internal/output"
 	"github.com/weslo/upool/internal/registry"
+	"github.com/weslo/upool/internal/testenv"
 )
 
 // The acceptance test of #191: init, then deinit --yes, leaves the repository's files byte for
@@ -75,6 +76,48 @@ func TestDeinitUndoesInit(t *testing.T) {
 	if r := runIn(t, e, e.Repo, "deinit", "--yes"); r.code != output.ExitOK ||
 		r.stdout != e.Repo+" has nothing of upool's to remove\n" {
 		t.Errorf("second deinit: exit %d, stdout %q; want nothing to remove", r.code, r.stdout)
+	}
+}
+
+// A .upool git tracks is the repository's: committed for its settings, or naming the folder of a
+// Unity project in a subfolder (A51). deinit, and its dry run, keep it byte for byte and say so,
+// and the checkout is left clean; an untracked .upool, which init wrote, is still removed (#306).
+func TestDeinitKeepsACommittedRepoFile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []testenv.Option
+	}{{"settings", nil}, {"a project in a subfolder", []testenv.Option{testenv.InSubfolder()}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInitEnv(t, tc.opts...)
+			if e.Project == "" {
+				e.WriteFile(".upool", "ready = 1\n")
+				e.Git("add", ".upool")
+				e.Git("commit", "-q", "-m", "share upool's settings")
+			}
+			committed := readFile(t, e, ".upool")
+			mustInit(t, e)
+			kept := "  keeping " + e.Path(".upool") + ", which git tracks: it is the " +
+				"repository's, so take it out in a commit if no pool should read it\n"
+			if r := runIn(t, e, e.Repo, "deinit"); r.code != output.ExitOK ||
+				!strings.Contains(r.stdout, kept) || strings.Contains(r.stdout, "remove "+
+				e.Path(".upool")+"\n") {
+				t.Errorf("dry run: exit %d, stdout %q; want 0, %q and .upool not listed", r.code,
+					r.stdout, kept)
+			}
+			r := runIn(t, e, e.Repo, "deinit", "--yes", "--json")
+			env := decode(t, r.stdout)
+			data, _ := env.Data.(map[string]any)
+			if r.code != output.ExitOK || data["kept_repo_file"] != e.Path(".upool") {
+				t.Errorf("deinit: exit %d, data %+v, stderr %q; want 0 and kept_repo_file %s",
+					r.code, env.Data, r.stderr, e.Path(".upool"))
+			}
+			if got := readFile(t, e, ".upool"); got != committed {
+				t.Errorf(".upool = %q, want it as committed: %q", got, committed)
+			}
+			if status := e.Git("status", "--porcelain", "--", ".upool"); status != "" {
+				t.Errorf("git status .upool = %q, want nothing", status)
+			}
+		})
 	}
 }
 
