@@ -7,6 +7,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `upool close` reads the scene listing and the one-scene save from Pipeline 1.0.1's `unity command
+  eval` reply, which holds the string the code returned at `data.result` itself rather than at
+  `data.result.result` (#305). It reads both shapes. Before, on 1.0.1, which a project made with
+  `unity projects create --with-pipeline` gets, every close warned that it could not list the
+  scenes and fell back to `save_all`, which in a GUI Editor with an Untitled scene opens the Save
+  panel #280 avoids. On 1.0.1 a code that does not compile, or throws, fails the whole reply,
+  which upool reports as before. New captures record the listing, both failures and `unity test`'s
+  refusal on 1.0.1.
+- `upool deinit` keeps a `.upool` that git tracks, saying so, and reports it as `kept_repo_file`
+  under `--json` (#306). It deleted the file, though a committed `.upool` is the repository's: the
+  one that names a project in a subfolder (#302), or shares its settings. An untracked `.upool`,
+  which `init` wrote, is still removed.
+- The upool skill, and the design's "Done" gate, say that `unity test` refuses a project an Editor
+  has open, so a session closes its Editor with `upool close` before it tests that way (#307).
+  docs/contracts.md (c) records the refusal, and (d) both eval reply shapes; M7's check 13 gains
+  the step that captures them.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added
