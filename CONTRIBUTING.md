@@ -13,16 +13,16 @@ later ones may stop writing the Homebrew formula (docs/contracts.md A16).
 | Command | What it does |
 |---|---|
 | `make build` | builds `bin/upool` |
-| `make test` | `go test ./...` |
+| `make test` | `go test -timeout 20m ./...` |
 | `make lint` | `make check-paths`, `make check-captures`, `go vet ./...` and `golangci-lint run` |
 | `make check-paths` | fails if a tracked file contains a home-directory path or a macOS temporary directory |
 | `make check-captures` | fails if a commit since `BASE` (default `origin/main`) changed or removed anything under `testdata/captures/` |
 | `make release-dry-run` | a GoReleaser snapshot build into `dist/`, publishing nothing |
 
-CI runs both checks, vet, lint and `go test -race -shuffle=on ./...` on `ubuntu-latest` and
-`macos-latest` for every pull request and every push to `main`. Tests tagged `//go:build darwin`
-(APFS clones, `flock`, the clone recipe) run only on macOS. Tests tagged `//go:build unity` need a
-real Editor and never run in CI.
+CI runs both checks, vet, lint and `go test -race -shuffle=on -timeout 20m ./...` on
+`ubuntu-latest` and `macos-latest` for every pull request and every push to `main`. Tests tagged
+`//go:build darwin` (APFS clones, `flock`, the clone recipe) run only on macOS. Tests tagged
+`//go:build unity` need a real Editor and never run in CI.
 
 ## Coding standards
 
