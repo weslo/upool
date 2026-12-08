@@ -41,9 +41,9 @@ func TestInitPoolsAProjectInASubfolder(t *testing.T) {
 		"registered " + e.Repo + " as pool " + repoKey(t, e) + "\n" +
 		"the hooks run " + pathUpool(e) + "\n" +
 		"updated " + e.Path(projectSettings) + "\n"
-	if r.stdout != want || r.stderr != "" {
-		t.Errorf("stdout =\n%s\nstderr %q; want\n%s\nand nothing on stderr", r.stdout, r.stderr,
-			want)
+	if r.stdout != want || r.stderr != settleLine(e.Path("Game")) {
+		t.Errorf("stdout =\n%s\nstderr %q; want\n%s\nand only the settle's line on stderr",
+			r.stdout, r.stderr, want)
 	}
 	if got := readFile(t, e, ".upool"); got != upool {
 		t.Errorf(".upool = %q, want it as it was, %q: init writes only a new one", got, upool)

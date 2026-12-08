@@ -14,6 +14,7 @@ import (
 	"github.com/weslo/upool/internal/config"
 	"github.com/weslo/upool/internal/ledger"
 	"github.com/weslo/upool/internal/output"
+	"github.com/weslo/upool/internal/pathvars"
 	"github.com/weslo/upool/internal/testenv"
 	"github.com/weslo/upool/internal/unity/fake"
 )
@@ -72,6 +73,51 @@ func runAt(t *testing.T, e *testenv.Env, dir string, now func() time.Time,
 	}
 	code := d.run(args)
 	return newResult(code, out.String(), errOut.String())
+}
+
+// initIn runs `upool init args…` in dir with the process table of the headless Editor init opens
+// to settle the project, capturedPID, running until its close (#311). Unless the test put a unity
+// of its own on PATH, the fake stands in for that Editor for the run alone, answering
+// settleReplies.
+func initIn(t *testing.T, e *testenv.Env, dir string, args ...string) result {
+	t.Helper()
+	path := e.Getenv("PATH")
+	if !onPath(path, "unity") {
+		u := fake.Install(t, settleReplies(e)...)
+		e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+path)
+		defer e.Setenv("PATH", path)
+	}
+	return runProcs(t, e, dir, newRewarmProcs(1, nil), func() time.Time { return clock },
+		append([]string{"init"}, args...)...)
+}
+
+// settleReplies are the fake's replies to init's settling open of e's project, which changes
+// nothing: `unity open` headless, `status --until-ready` and close, then the cache keys a clone
+// compares across its checkout, the same each time, for as many clones as a test makes.
+func settleReplies(e *testenv.Env) []fake.Reply {
+	replies := []fake.Reply{{Capture: "open-headless.json",
+		Vars: []pathvars.Var{{Name: "repo", Path: e.Repo}}}, statusReady, closeHeadlessReply}
+	for range 12 {
+		replies = append(replies, fake.Reply{Capture: "cache-key.json"})
+	}
+	return replies
+}
+
+// settleLine is what init says on stderr as it opens e's project, a Unity project at dir, to
+// settle it (#311).
+func settleLine(dir string) string {
+	return "upool: opening " + dir + " in a headless Editor first, to check that Unity's first " +
+		"open of it changes nothing git tracks\n"
+}
+
+// onPath reports whether a file named name is in one of path's directories.
+func onPath(path, name string) bool {
+	for _, dir := range filepath.SplitList(path) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // readFile returns name, relative to e's repository, or "" if it does not exist.
@@ -316,6 +362,78 @@ func TestInitRefusesARepositoryThatIsNotAUnityProject(t *testing.T) {
 	r := runIn(t, e, e.Repo, "init")
 	checkRefused(t, e, r, readFile(t, e, ".gitignore"),
 		e.Repo+" is not a Unity project: it has no ProjectSettings/ProjectVersion.txt")
+}
+
+// checkRefusedAfterOpen is checkRefused for a refusal that comes after init opened the project
+// to settle it: ~/.upool then holds the ledger the Editor was admitted to, empty again, and no
+// registry or pool.
+func checkRefusedAfterOpen(t *testing.T, e *testenv.Env, r result, gitignore string,
+	want ...string) {
+	t.Helper()
+	if r.code != output.ExitFailure || r.stdout != "" {
+		t.Errorf("exit = %d, stdout %q; want %d and nothing", r.code, r.stdout,
+			output.ExitFailure)
+	}
+	for _, w := range want {
+		if !strings.Contains(r.stderr, w) {
+			t.Errorf("stderr = %q, want it to contain %q", r.stderr, w)
+		}
+	}
+	for _, name := range []string{"registry.json", "pools"} {
+		if _, err := os.Stat(filepath.Join(e.Home, ".upool", name)); !errors.Is(err,
+			fs.ErrNotExist) {
+			t.Errorf("~/.upool/%s: stat error = %v, want it not to exist", name, err)
+		}
+	}
+	if l, err := ledger.Load(e.Home); err != nil || len(l.Editors) != 0 {
+		t.Errorf("ledger = %+v, %v; want no Editor", l.Editors, err)
+	}
+	if got := readFile(t, e, ".upool"); got != "" {
+		t.Errorf(".upool = %q, want none", got)
+	}
+	if got := readFile(t, e, ".gitignore"); got != gitignore {
+		t.Errorf(".gitignore = %q, want it unchanged: %q", got, gitignore)
+	}
+}
+
+// Unity's first open of a project rewrites tracked files and adds others, which every slot's
+// first Editor open would make again, parking the slot at release, so init opens the project once
+// before it writes anything and refuses what that open changed, naming it, for the user to commit
+// (#311). Here the stand-in Editor rewrites ProjectSettings.asset and adds a file as it starts. A
+// change the checkout had already is not the open's, and is not named.
+func TestInitRefusesWhatOpeningTheProjectChanged(t *testing.T) {
+	e := newInitEnv(t, testenv.UncommittedChanges())
+	u := fake.Install(t, settleReplies(e)...)
+	e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+e.Getenv("PATH"))
+	gitignore := readFile(t, e, ".gitignore")
+	procs := newRewarmProcs(1, func() {
+		e.WriteFile("ProjectSettings/ProjectSettings.asset",
+			readFile(t, e, "ProjectSettings/ProjectSettings.asset")+"  m_Upgraded: 1\n")
+		e.WriteFile("ProjectSettings/SceneTemplateSettings.json", "{}\n")
+	})
+	r := runProcs(t, e, e.Repo, procs, func() time.Time { return clock }, "init")
+	checkRefusedAfterOpen(t, e, r, gitignore, settleLine(e.Repo)+"upool: opening "+e.Repo+
+		" in Unity changed what git tracks, which every slot's first Editor open would change "+
+		"again, so that its release parks it: M ProjectSettings/ProjectSettings.asset, ?? "+
+		"ProjectSettings/SceneTemplateSettings.json: commit those changes, or ignore what Unity "+
+		"regenerates, then run upool init again\n")
+	if strings.Contains(r.stderr, testenv.GameScript) {
+		t.Errorf("stderr = %q, want the checkout's own change not named", r.stderr)
+	}
+	if calls := u.Calls(); len(calls) != 3 || calls[0].Args[0] != "open" ||
+		calls[2].Args[0] != "close" {
+		t.Errorf("unity calls = %+v, want the open, its wait and its close, and no clone", calls)
+	}
+}
+
+// With no unity to open the project with, init refuses before it writes anything, saying how to
+// settle the project by hand (#311).
+func TestInitRefusesWithNoUnityToOpenTheProjectWith(t *testing.T) {
+	e := newInitEnv(t)
+	r := runProcs(t, e, e.Repo, newRewarmProcs(1, nil), func() time.Time { return clock }, "init")
+	checkRefusedAfterOpen(t, e, r, readFile(t, e, ".gitignore"), "opening "+e.Repo+" in a headless "+
+		"Editor to settle it failed: unity is not on PATH: open the project in Unity, let it "+
+		"finish importing and compiling, quit it, then run upool init again")
 }
 
 func TestInitOutsideAGitRepositoryFails(t *testing.T) {

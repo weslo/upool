@@ -18,6 +18,7 @@ import (
 	"github.com/weslo/upool/internal/hooks"
 	"github.com/weslo/upool/internal/output"
 	"github.com/weslo/upool/internal/pool"
+	"github.com/weslo/upool/internal/proc"
 	"github.com/weslo/upool/internal/testenv"
 )
 
@@ -129,11 +130,19 @@ func documentsCheck(t *testing.T, p harnessPool, f *fakeHelper, upool string) do
 func runDesktop(t *testing.T, e *testenv.Env, dir string, desktop desktopHelper,
 	args ...string) result {
 	t.Helper()
+	return runDesktopProcs(t, e, dir, desktop, nil, args...)
+}
+
+// runDesktopProcs is runDesktop with procs as the process table, nil for this machine's.
+func runDesktopProcs(t *testing.T, e *testenv.Env, dir string, desktop desktopHelper,
+	procs proc.Checker, args ...string) result {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	d := dispatcher{commands: commandTable, hooks: hookTable, stdin: strings.NewReader(""),
 		stdout: &out, stderr: &errOut, getenv: e.Getenv, environ: e.Environ,
 		getwd: func() (string, error) { return dir, nil }, now: func() time.Time { return clock },
-		pid: os.Getpid(), ppid: os.Getppid(), executable: os.Executable, desktop: desktop}
+		pid: os.Getpid(), ppid: os.Getppid(), executable: os.Executable, desktop: desktop,
+		procs: procs}
 	return newResult(d.run(args), out.String(), errOut.String())
 }
 

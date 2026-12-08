@@ -36,7 +36,14 @@ func TestReadmeQuickstart(t *testing.T) {
 			if dir == "" {
 				t.Fatalf("README.md's quickstart runs %q before cd %s", cmd, projectPlaceholder)
 			}
-			r := runIn(t, e, dir, cmd[1:]...)
+			var r result
+			if len(cmd) > 1 && cmd[1] == "init" {
+				// init opens the project in a headless Editor first, which the fake stands in for
+				// (#311).
+				r = initIn(t, e, dir, cmd[2:]...)
+			} else {
+				r = runIn(t, e, dir, cmd[1:]...)
+			}
 			if r.code != output.ExitOK {
 				t.Fatalf("%s: exit = %d, want %d; stderr %q", strings.Join(cmd, " "), r.code,
 					output.ExitOK, r.stderr)
