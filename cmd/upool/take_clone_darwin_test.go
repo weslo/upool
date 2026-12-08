@@ -196,9 +196,9 @@ func TestEditorStandIn(t *testing.T) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
-// With --no-create take only waits, and fails after --timeout; at max_slots it waits the same way
-// without --no-create, saying why it does not clone; and with a needs-reset slot it clones nothing
-// either, since that slot is handed out before any clone (A5).
+// With --no-create take only waits, and fails after --timeout; and at max_slots it waits the same
+// way without --no-create, saying why it does not clone. A needs-reset slot is reset and handed out
+// before any clone (A5; TestTakeHandsOutANeedsResetSlotWhenNoneIsReady).
 func TestTakeClonesNothingWithNoCreateOrAtMaxSlots(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -212,15 +212,6 @@ func TestTakeClonesNothingWithNoCreateOrAtMaxSlots(t *testing.T) {
 		{"at max_slots", func(_ *testing.T, e *testenv.Env) {
 			e.Setenv(config.EnvName("max_slots"), "1")
 		}, nil, "upool: not cloning a slot: the pool has 1, its max_slots\n", "slot-1=leased"},
-		{"a needs-reset slot", func(t *testing.T, e *testenv.Env) {
-			err := pool.Update(t.Context(), e.Home, repoKey(t, e), func(p *pool.Pool) error {
-				p.Slots[0].State, p.Slots[0].Lease = pool.StateNeedsReset, nil
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-		}, nil, "upool: skipping slot-1: needs-reset\n", "slot-1=needs-reset"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

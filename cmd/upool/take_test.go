@@ -237,9 +237,6 @@ func TestTakeSkipsLeasedAndParked(t *testing.T) {
 			owner, start := liveOwner(t)
 			s.State, s.OwnerPID, s.OwnerPIDStart = pool.StateWarming, &owner, &start
 		}, "warming"},
-		{"needs-reset", func(_ *testing.T, _ harnessPool, s *pool.Slot) {
-			s.State = pool.StateNeedsReset
-		}, "needs-reset"},
 		{"its directory gone", func(t *testing.T, p harnessPool, _ *pool.Slot) {
 			if err := os.RemoveAll(p.slot("slot-2")); err != nil {
 				t.Fatal(err)
@@ -274,6 +271,75 @@ func TestTakeSkipsLeasedAndParked(t *testing.T) {
 				t.Errorf("state.json = %s, want it unchanged: %s", after, was)
 			}
 		})
+	}
+}
+
+// With no slot ready, take resets a needs-reset slot and hands it out, as refresh would reset it
+// and then take hand it out: the define-order noise in it is reverted, it is detached at base
+// before the branch is checked out, and the lease starts confirmed ((f) transitions 20 and 19;
+// A5; #310). It says why it skipped the slot, then that it reset it.
+func TestTakeHandsOutANeedsResetSlotWhenNoneIsReady(t *testing.T) {
+	lease := &pool.Lease{LeaseID: "id", Holder: "bob", AcquiredAt: clock, Confirmed: true,
+		Lane: "script"}
+	p := newHarnessPool(t)
+	settings := ".claude/worktrees/slot-2/" + pool.SettingsAsset
+	committed := readFile(t, p.Env, settings)
+	reordered := strings.Replace(committed,
+		"Standalone: SENTIS_ANALYTICS_ENABLED;APP_UI_EDITOR_ONLY;STEAMWORKS_NET",
+		"Standalone: APP_UI_EDITOR_ONLY;STEAMWORKS_NET;SENTIS_ANALYTICS_ENABLED", 1)
+	if reordered == committed {
+		t.Fatal("the settings file has no define line to reorder")
+	}
+	p.WriteFile(settings, reordered)
+	p.update(t, func(pl *pool.Pool) {
+		pl.Slots[0].State, pl.Slots[0].Lease = pool.StateLeased, lease
+		pl.Slots[1].State = pool.StateNeedsReset
+	})
+	r := runIn(t, p.Env, p.Repo, "take", "feature-x", "--no-create")
+	want := "upool: skipping slot-1: leased\nupool: skipping slot-2: needs-reset\n" +
+		"upool: no slot is ready; reset slot-2, which needed a reset, to hand it out\n"
+	if r.code != output.ExitOK || r.stdout != p.slot("slot-2")+"\n" ||
+		!strings.HasPrefix(r.stderr, want) {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 0, slot-2's path, and stderr starting\n%s",
+			r.code, r.stdout, r.stderr, want)
+	}
+	s := p.loadPool(t).Slots[1]
+	if s.State != pool.StateLeased || s.Lease == nil || !s.Lease.Confirmed {
+		t.Errorf("slot-2 = %s, lease %+v; want leased, confirmed", s.State, s.Lease)
+	}
+	if got := readFile(t, p.Env, settings); got != committed {
+		t.Errorf("%s = %q, want the reorder reverted by the reset", settings, got)
+	}
+	if got := strings.TrimSpace(p.Git("-C", p.slot("slot-2"), "branch", "--show-current")); got !=
+		"feature-x" {
+		t.Errorf("slot-2 is on %q, want feature-x", got)
+	}
+}
+
+// A needs-reset slot that is dirty now is not reset, as refresh leaves one, and take says so and
+// goes on as with no slot to hand out: here, given --no-create, it fails (#310).
+func TestTakeLeavesADirtyNeedsResetSlot(t *testing.T) {
+	lease := &pool.Lease{LeaseID: "id", Holder: "bob", AcquiredAt: clock, Confirmed: true,
+		Lane: "script"}
+	p := newHarnessPool(t)
+	p.WriteFile(".claude/worktrees/slot-2/notes.txt", "keep me\n")
+	p.update(t, func(pl *pool.Pool) {
+		pl.Slots[0].State, pl.Slots[0].Lease = pool.StateLeased, lease
+		pl.Slots[1].State = pool.StateNeedsReset
+	})
+	r := runIn(t, p.Env, p.Repo, "take", "feature-x", "--no-create")
+	want := "upool: skipping slot-1: leased\nupool: skipping slot-2: needs-reset\n" +
+		"upool: did not reset slot-2: it is dirty, so it was not reset: ?? notes.txt\n" +
+		"upool: no slot of " + p.Repo + " is ready\n"
+	if r.code != output.ExitFailure || r.stdout != "" || r.stderr != want {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 1, nothing, and\n%s", r.code, r.stdout,
+			r.stderr, want)
+	}
+	if s := p.loadPool(t).Slots[1]; s.State != pool.StateNeedsReset || s.Lease != nil {
+		t.Errorf("slot-2 = %s, lease %+v; want needs-reset, unleased", s.State, s.Lease)
+	}
+	if got := readFile(t, p.Env, ".claude/worktrees/slot-2/notes.txt"); got != "keep me\n" {
+		t.Errorf("notes.txt = %q, want it kept", got)
 	}
 }
 
