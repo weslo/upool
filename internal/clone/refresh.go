@@ -41,6 +41,9 @@ type SeedRefresher struct {
 	Now func() time.Time
 	// Say, when not nil, is told that a refresh starts, which takes a while.
 	Say func(line string)
+	// Announce, when not empty, is what Say is told in place of the stale Library's line: init
+	// opens a project whose Library is current too, to settle it (#311).
+	Announce string
 	// tried are the seeds Refresh has opened an Editor in, or tried to once admitted, by path.
 	tried map[string]bool
 }
@@ -107,7 +110,11 @@ func (r *SeedRefresher) Refresh(ctx context.Context, seed string, pending bool) 
 	}
 	r.tried[seed] = true
 	if r.Say != nil {
-		r.Say("the Library in " + seed + " is stale; refreshing it with a headless Editor first")
+		line := "the Library in " + seed + " is stale; refreshing it with a headless Editor first"
+		if r.Announce != "" {
+			line = r.Announce
+		}
+		r.Say(line)
 	}
 	pid, warnings, err := r.Unity.Launch(ctx, seed, true)
 	if err == nil {

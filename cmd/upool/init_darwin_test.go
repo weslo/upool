@@ -33,14 +33,41 @@ import (
 // The tests of an init that succeeds, and so clones the first slot with `cp -cR`: macOS only, as
 // the clone recipe is (CONTRIBUTING.md, "Build and test"). The refusals are in init_test.go.
 
-// mustInit runs `upool init` in e's repository and fails the test unless it exits 0.
+// mustInit runs `upool init` in e's repository, as initIn does, and fails the test unless it exits
+// 0.
 func mustInit(t *testing.T, e *testenv.Env, args ...string) result {
 	t.Helper()
-	r := runIn(t, e, e.Repo, append([]string{"init"}, args...)...)
+	r := initIn(t, e, e.Repo, args...)
 	if r.code != output.ExitOK {
 		t.Fatalf("init: exit = %d, want %d; stderr %q", r.code, output.ExitOK, r.stderr)
 	}
 	return r
+}
+
+// initIn runs `upool init args…` in dir with the process table of the headless Editor init opens
+// to settle the project, capturedPID, running until its close (#311). Unless the test put a unity
+// of its own on PATH, the fake stands in for that Editor for the run alone, answering
+// settleReplies.
+func initIn(t *testing.T, e *testenv.Env, dir string, args ...string) result {
+	t.Helper()
+	path := e.Getenv("PATH")
+	if !onPath(path, "unity") {
+		u := fake.Install(t, settleReplies(e)...)
+		e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+path)
+		defer e.Setenv("PATH", path)
+	}
+	return runProcs(t, e, dir, newRewarmProcs(1, nil), func() time.Time { return clock },
+		append([]string{"init"}, args...)...)
+}
+
+// onPath reports whether a file named name is in one of path's directories.
+func onPath(path, name string) bool {
+	for _, dir := range filepath.SplitList(path) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // pathUpool is the upool newInitEnv puts at the end of e's PATH, the path init registers the hooks
@@ -159,8 +186,8 @@ func TestInitRegistersRepoAndIgnoresWorktrees(t *testing.T) {
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
-	if r.stderr != "" {
-		t.Errorf("stderr = %q, want empty", r.stderr)
+	if r.stderr != settleLine(e.Repo) {
+		t.Errorf("stderr = %q, want only the settle's line, %q", r.stderr, settleLine(e.Repo))
 	}
 	if got, want := readFile(t, e, ".gitignore"), gitignore+".claude/worktrees/\n"; got != want {
 		t.Errorf(".gitignore = %q, want %q", got, want)
@@ -491,7 +518,7 @@ func TestInitLeavesAFileWhoseMarkersDoNotPair(t *testing.T) {
 
 func TestInitFromASubdirectoryRegistersTheRoot(t *testing.T) {
 	e := newInitEnv(t)
-	r := runIn(t, e, e.Path("Assets/Scripts"), "init")
+	r := initIn(t, e, e.Path("Assets/Scripts"))
 	if r.code != output.ExitOK {
 		t.Fatalf("exit = %d, want %d; stderr %q", r.code, output.ExitOK, r.stderr)
 	}
@@ -525,6 +552,26 @@ func TestInitTwiceReportsAlreadyRegistered(t *testing.T) {
 
 // Uncommitted changes are not staleness: the clone reverts what the seed left ((g) step 7), which
 // checkPool sees as a clean slot.
+// init opens the project once in a headless Editor before it writes anything, though its Library
+// is current, and says so on stderr: the open, its wait for ready and its close, each on the main
+// checkout, before the first clone's cache keys (#311).
+func TestInitOpensAProjectWhoseLibraryIsCurrent(t *testing.T) {
+	e := newInitEnv(t)
+	u := fake.Install(t, settleReplies(e)...)
+	e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+e.Getenv("PATH"))
+	r := mustInit(t, e)
+	if r.stderr != settleLine(e.Repo) {
+		t.Errorf("stderr = %q, want %q", r.stderr, settleLine(e.Repo))
+	}
+	want := [][]string{{"open", e.Repo, "--args", "-batchmode -automated", "--format", "json"},
+		{"status", "--until-ready", "--timeout", "120", "--format", "json"},
+		{"close", e.Repo, "--format", "json"}}
+	if got := unityArgs(u); len(got) < 3 || !slices.EqualFunc(got[:3], want, slices.Equal) {
+		t.Errorf("unity calls = %q, want open, status and close of the main checkout first", got)
+	}
+	checkPool(t, e, "main")
+}
+
 func TestInitAcceptsADirtyCheckoutWithACurrentLibrary(t *testing.T) {
 	e := newInitEnv(t, testenv.UncommittedChanges())
 	mustInit(t, e)
@@ -699,8 +746,8 @@ func TestInitAddsTheIgnoreLineOnlyWhenNeeded(t *testing.T) {
 func TestInitJSONGivesTheEnvelope(t *testing.T) {
 	e := newInitEnv(t)
 	r := mustInit(t, e, "--json")
-	if r.stderr != "" {
-		t.Errorf("stderr = %q, want empty", r.stderr)
+	if r.stderr != settleLine(e.Repo) {
+		t.Errorf("stderr = %q, want only the settle's line, %q", r.stderr, settleLine(e.Repo))
 	}
 	env := decode(t, r.stdout)
 	if !env.Success || env.Command != "init" || len(env.Errors) != 0 || len(env.Warnings) != 0 {
@@ -882,7 +929,7 @@ func TestInitPoolsACheckoutADeadEditorLeft(t *testing.T) {
 	for name, content := range files {
 		e.WriteFile(name, content)
 	}
-	r := runProcs(t, e, e.Repo, procsAlive(), func() time.Time { return clock }, "init")
+	r := initIn(t, e, e.Repo)
 	if r.code != output.ExitOK {
 		t.Fatalf("init: exit %d, stderr %q; want 0", r.code, r.stderr)
 	}
@@ -902,7 +949,7 @@ func TestInitPoolsACheckoutADeadEditorLeft(t *testing.T) {
 // PATH, init's calls, the cache key comparison around its slot's checkout, hold no vcs call.
 func TestInitRunsNoVCSSetUp(t *testing.T) {
 	e := newInitEnv(t)
-	u := fake.Install(t, slices.Repeat([]fake.Reply{{Capture: "cache-key.json"}}, 4)...)
+	u := fake.Install(t, settleReplies(e)...)
 	e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+e.Getenv("PATH"))
 	mustInit(t, e)
 	calls := u.Calls()
@@ -947,11 +994,15 @@ func TestInitRunsTheDocumentsAccessCheckLast(t *testing.T) {
 		ready = append(ready, err == nil && pooled && createHookUpool(e.Repo) == r.argv[0])
 		return asTheHelper(e)(ctx, r)
 	})
-	r := runDesktop(t, e, e.Repo, f.desktop(), "init")
+	u := fake.Install(t, settleReplies(e)...)
+	path := e.Getenv("PATH")
+	e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+path)
+	r := runDesktopProcs(t, e, e.Repo, f.desktop(), newRewarmProcs(1, nil), "init")
+	e.Setenv("PATH", path)
 	pass := "the desktop app's helper ran upool's create hook, and its git read " + e.Repo +
 		" in 0 ms\n"
 	if r.code != output.ExitOK || !strings.HasSuffix(r.stdout, "updated "+
-		e.Path(projectSettings)+"\n"+pass) || r.stderr != "" {
+		e.Path(projectSettings)+"\n"+pass) || r.stderr != settleLine(e.Repo) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and the check's pass last", r.code,
 			r.stdout, r.stderr)
 	}

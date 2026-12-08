@@ -39,4 +39,6 @@ jobs:
         with:
           version: v2.15.0
       - name: test
-        run: go test -race -shuffle=on ./...
+        # cmd/upool's tests run the fake unity, a copy of the race-built test binary, for every
+        # init (#311), which took them past go test's default 10 minutes on macOS.
+        run: go test -race -shuffle=on -timeout 20m ./...

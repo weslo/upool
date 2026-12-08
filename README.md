@@ -21,7 +21,12 @@ cd <project> && upool init
 ```
 
 `upool init` runs once per Unity project, from Terminal, inside the repository, with the project's
-Unity Editor closed. It makes the project a pool and clones its first slot from your checkout, then
+Unity Editor closed. It first opens the project once in a headless Editor, which needs the Unity
+CLI, and checks that the open changed nothing git tracks: Unity rewrites some files the first time
+it opens a project, such as one just made from a template, and a slot holding those changes is
+parked rather than reused. If the open changed anything, `init` names it and stops; commit those
+changes and run `upool init` again. It makes the project a pool and clones its first slot from your
+checkout, then
 registers upool's hooks in the project's `.claude/settings.local.json`, all in that project alone,
 and touches no other repository. It writes nothing into your `CLAUDE.md`, `AGENTS.md` or skills.
 Upgrade with `brew upgrade upool`, then run `upool init` again in each project to refresh them; that

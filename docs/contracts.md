@@ -606,7 +606,7 @@ clones anything, and counts `creating` and `warming` slots as ready when it tops
 
 | # | From | To | Caused by | Source |
 |---|---|---|---|---|
-| 1 | — | `creating` | `upool init` (first slot, from the main checkout with its Editor closed); `upool take` when no slot is `ready` or `needs-reset` and the pool is below `max_slots` (not with `--no-create`); `upool refresh` topping the pool up to `ready`, spawned detached by the `SessionStart` hook. After the first slot, only when a seed qualifies ((g) step 0) | D-commands; D-lifecycle; D-env; A4; A19 |
+| 1 | — | `creating` | `upool init` (first slot, from the main checkout with its Editor closed); `upool take` when no slot is `ready` and none `needs-reset` can be reset ((f) transition 19), and the pool is below `max_slots` (not with `--no-create`); `upool refresh` topping the pool up to `ready`, spawned detached by the `SessionStart` hook. After the first slot, only when a seed qualifies ((g) step 0) | D-commands; D-lifecycle; D-env; A4; A19 |
 | 2 | `creating` | `ready` | the clone recipe (g) completes and its step 8 checks pass | D-lifecycle; D-leases; A4 |
 | 3 | `ready` | `warming` | `upool refresh [--fetch]` moves an idle ready slot to the current base (`origin/<base>` with `--fetch`), forward only, and re-warms it under the cold-import semaphore | D-commands; D-lifecycle; A4; A41 |
 | 4 | `ready` | `leased-unconfirmed` | `WorktreeCreate` hook, pooled branch: `upool take --no-create --holder <session_id> --timeout 20`, passing over a slot that is quarantined or that the app's record names (A50) | D-route; A50 |
@@ -1739,6 +1739,36 @@ Answered on 2026-10-21, before M3's build began; questions 2, 12, 34 and 35 once
     session compiles and runs tests through the exported variable. No capture records `unity` run
     against `<slot>/<project>`, nor `unity vcs doctor`, which `doctor` now runs on the project's
     folder rather than the repository's root, on a project in a subfolder.
+
+- **52. A new project's first Editor open parks every slot**
+  ([#311](https://github.com/weslo/upool/issues/311)). Unity's first open of a project, such as one
+  just made from a template, rewrites tracked files (on the M7 gate's run,
+  `Assets/Settings/PC_RPAsset.asset`, `Packages/packages-lock.json` and
+  `ProjectSettings/URPProjectSettings.asset`) and adds untracked ones. A pool made from such a
+  project hands each slot those files as committed; each slot's first Editor open rewrites them,
+  and `release` and the remove hook park the slot, as any tracked change but define-order noise
+  parks one ((f), the definition of clean).
+
+  **A52.** The maintainer decided (2026-12-07, for #311): `init` settles the project before it
+  writes anything. It opens the main checkout's project once in a headless Editor, as it already
+  did for a stale Library (#98), whatever the Library's state, and compares `git status` from
+  before the open with after it. What the open changed, tracked or untracked, it refuses, naming
+  it, for the user to commit before running `init` again. So `init` always needs the Unity CLI and
+  an Editor. Documenting the step, or reverting such rewrites as noise, were the alternatives.
+
+  What follows is the implementation's:
+  - **One open:** the settle is the stale-Library refresh, `SeedRefresher.Refresh` of the main
+    checkout's Unity project, opened headless, waited for until ready, and closed, charged to the
+    ledger as any Editor upool opens. A Library still stale after it is refused as before.
+  - **What it compares:** entries of `git status --porcelain` in the repository, path and status
+    together. A change the checkout had before the open is not named, nor a file the open changed
+    again. A refusal leaves `.gitignore`, `.upool`, the registry and the pool untouched.
+  - **What it says:** on stderr, as the open starts, `opening <project> in a headless Editor first,
+    to check that Unity's first open of it changes nothing git tracks`, or the stale Library's
+    line; the CLI's Hub-registry warning, which an open by path gives, is dropped (#285).
+  - **Unverified,** and the next gate's to check on a real Editor: that the open shows the same
+    rewrites as a slot's first open, so that a project committed after it no longer parks its
+    slots.
 
 ### Other open questions
 

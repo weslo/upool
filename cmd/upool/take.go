@@ -304,9 +304,9 @@ func (l leaser) waitForSlot(ctx context.Context, inv *invocation,
 		}
 		var s pool.Slot
 		var leaseID string
-		var skipped []string
+		var skipped, resettable []string
 		var expired []pool.Slot
-		s, leaseID, skipped, expired, scene, err = l.lease(ctx)
+		s, leaseID, skipped, resettable, expired, scene, err = l.lease(ctx)
 		for _, line := range pool.EndExpired(ctx, l.g, l.repo, expired, l.confirmTimeout) {
 			_, _ = fmt.Fprintln(inv.stderr, "upool: "+line) // progress only
 		}
@@ -323,6 +323,13 @@ func (l leaser) waitForSlot(ctx context.Context, inv *invocation,
 			}
 		}
 		if scene == nil {
+			reset, err := l.resetSlot(ctx, inv, resettable, told)
+			if err != nil {
+				return pool.Slot{}, "", err
+			}
+			if reset {
+				continue // lease the slot it reset at once ((f) transition 19; A5)
+			}
 			cloned, err := l.cloneSlot(ctx, inv, skipped, told)
 			if err != nil {
 				return pool.Slot{}, "", err
@@ -352,12 +359,44 @@ func (l leaser) waitForSlot(ctx context.Context, inv *invocation,
 		"no slot of %s became ready within %s", l.repo, timeout)
 }
 
-// cloneSlot clones a slot when take may: no slot could be handed out, none is needs-reset (A5),
-// the pool is below max_slots, and --no-create was not given. It chooses the seed (A19), clones
-// with the lock released during the copy, saying so on stderr, and reports whether it cloned. With
-// no seed qualifying, or the pool at max_slots, it says why on stderr once, in told, and take waits
-// or fails as for a full pool. A clone is one of take's steps, from the seed's choice to the new
-// slot, which it names (#266).
+// resetSlot resets the first of resettable, the needs-reset slots that nothing else keeps from a
+// handout, to the pool's base, as refresh resets one, and reports whether it did, so that take can
+// lease it at once: take hands a needs-reset slot out when none is ready, its reset run before the
+// path is printed ((f) transitions 20 and 19; A5; #310). A slot that is dirty now, or was taken
+// meanwhile, is not reset, which stderr is told once, in told; take then clones as for a full pool.
+// The reset is one of take's steps (#266).
+func (l leaser) resetSlot(ctx context.Context, inv *invocation, resettable []string,
+	told map[string]bool) (bool, error) {
+	keys := clone.KeyCheck{Env: l.g.Env}
+	for _, name := range resettable {
+		begin := inv.now()
+		reset, why, notes, err := clone.ResetNeedsReset(ctx, l.g, keys, l.home, l.key, name)
+		if err != nil {
+			return false, err
+		}
+		for _, note := range notes {
+			_, _ = fmt.Fprintln(inv.stderr, "upool: warning: "+note) // progress only
+		}
+		if reset {
+			inv.timer.Since("reset", name, begin)
+			_, _ = fmt.Fprintf(inv.stderr, "upool: no slot is ready; reset %s, which needed a "+
+				"reset, to hand it out\n", name) // progress only
+			return true, nil
+		}
+		if line := "did not reset " + name + ": " + why; !told[line] {
+			told[line] = true
+			_, _ = fmt.Fprintln(inv.stderr, "upool: "+line) // progress only
+		}
+	}
+	return false, nil
+}
+
+// cloneSlot clones a slot when take may: no slot could be handed out or reset to be (resetSlot;
+// A5), the pool is below max_slots, and --no-create was not given. It chooses the seed (A19),
+// clones with the lock released during the copy, saying so on stderr, and reports whether it
+// cloned. With no seed qualifying, or the pool at max_slots, it says why on stderr once, in told,
+// and take waits or fails as for a full pool. A clone is one of take's steps, from the seed's
+// choice to the new slot, which it names (#266).
 func (l leaser) cloneSlot(ctx context.Context, inv *invocation, skipped []string,
 	told map[string]bool) (bool, error) {
 	say := func(line string) {
@@ -368,11 +407,6 @@ func (l leaser) cloneSlot(ctx context.Context, inv *invocation, skipped []string
 	}
 	if l.cloner == nil {
 		return false, nil
-	}
-	for _, line := range skipped {
-		if strings.HasSuffix(line, ": "+string(pool.StateNeedsReset)) {
-			return false, nil
-		}
 	}
 	if len(skipped) >= l.cloner.maxSlots {
 		say(fmt.Sprintf("not cloning a slot: the pool has %d, its max_slots", l.cloner.maxSlots))
@@ -478,15 +512,17 @@ func droppedLine(slot string, pid int) string {
 // unconfirmed leases older than confirm_timeout, and returns the slots they were on, whose leases
 // the caller finishes (#75). A scene lease is taken only while no other lease holds the scene
 // lane: otherwise every slot that could be handed out is skipped, naming the lease that holds it,
-// and that lease's slot is returned as scene.
-func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, skipped []string,
-	expired []pool.Slot, scene *pool.Slot, err error) {
+// and that lease's slot is returned as scene. A needs-reset slot is skipped as needs-reset, and
+// named in resettable too when it passes every check a ready slot must, so that the caller can
+// reset it and hand it out when none is ready (A5; #310).
+func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, skipped,
+	resettable []string, expired []pool.Slot, scene *pool.Slot, err error) {
 	id, err := pool.NewLeaseID()
 	if err != nil {
-		return pool.Slot{}, "", nil, nil, nil, err
+		return pool.Slot{}, "", nil, nil, nil, nil, err
 	}
 	err = pool.Update(ctx, l.home, l.key, func(p *pool.Pool) error {
-		skipped, scene = nil, nil
+		skipped, resettable, scene = nil, nil, nil
 		rec := desktop.Load(l.home)
 		var err error
 		// An expiry counts towards quarantine only while the app's record cannot be read (A50).
@@ -507,6 +543,13 @@ func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, ski
 		for i := range p.Slots {
 			s := &p.Slots[i]
 			reason := skipReason(*s, listed, l.repo)
+			// A needs-reset slot is judged as a ready one is, then reset if no slot is ready (A5).
+			needsReset := reason == string(pool.StateNeedsReset)
+			if needsReset {
+				as := *s
+				as.State = pool.StateReady
+				reason = skipReason(as, listed, l.repo)
+			}
 			if _, held := rec.Holds(s.Path); reason == "" && held {
 				// The app would resume the session it records there into the slot (A50).
 				reason = "recorded-by-desktop-app"
@@ -522,6 +565,10 @@ func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, ski
 			}
 			if reason == "" && scene != nil {
 				reason = sceneHeld(*scene)
+			}
+			if needsReset && reason == "" {
+				reason = string(pool.StateNeedsReset)
+				resettable = append(resettable, s.Name)
 			}
 			if reason != "" {
 				skipped = append(skipped, s.Name+": "+reason)
@@ -541,9 +588,9 @@ func (l leaser) lease(ctx context.Context) (taken pool.Slot, leaseID string, ski
 		return nil
 	})
 	if err != nil {
-		return pool.Slot{}, "", nil, nil, nil, err
+		return pool.Slot{}, "", nil, nil, nil, nil, err
 	}
-	return taken, leaseID, skipped, expired, scene, nil
+	return taken, leaseID, skipped, resettable, expired, scene, nil
 }
 
 // sceneLease returns a copy of the slot of p whose lease holds the scene lane, or nil when no

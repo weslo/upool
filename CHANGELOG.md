@@ -7,7 +7,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `upool init` opens the project once in a headless Editor before it writes anything, whether or
+  not its Library is stale, and refuses what that open changed in the checkout, naming the files,
+  for you to commit before running `init` again (#311; docs/contracts.md A52). Unity's first open
+  of a project, such as one just made from a template, rewrites tracked files and adds others; a
+  pool made before they were committed handed every slot the old ones, each slot's first Editor
+  open rewrote them, and its release parked it. `init` now always needs the Unity CLI and an
+  Editor; it says on stderr that it opens the project, and a stale Library's refresh is that same
+  open.
+
 ### Fixed
+
+- `upool take` and `upool run` hand out a `needs-reset` slot when none is `ready`: they reset it as
+  `refresh` does, then lease it, as docs/contracts.md A5 and (f) transition 19 have it (#310).
+  Before, they skipped it and, since a needs-reset slot was to be handed out first, cloned nothing
+  either, so a pool at `max_slots` whose only free slot was `needs-reset` failed with `no slot …
+  is ready` until `upool refresh` ran. A slot that is dirty now is not reset, as `refresh` leaves
+  one, and `take` says so and clones as for a full pool.
 
 - `upool close` reads the scene listing and the one-scene save from Pipeline 1.0.1's `unity command
   eval` reply, which holds the string the code returned at `data.result` itself rather than at

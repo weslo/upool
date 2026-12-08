@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/weslo/upool/internal/clone"
@@ -18,6 +19,7 @@ import (
 	"github.com/weslo/upool/internal/pool"
 	"github.com/weslo/upool/internal/proc"
 	"github.com/weslo/upool/internal/registry"
+	"github.com/weslo/upool/internal/unity"
 )
 
 // initCommand is `upool init`, run from Terminal inside a Unity project's repository: it registers
@@ -26,7 +28,9 @@ import (
 // (docs/design.md, "One binary, a dozen commands, one JSON file per pool", the `init` row;
 // docs/contracts.md (f) transitions 1 and 2; A21), and adds upool's instruction block to the
 // repository's CLAUDE.md. It refuses an open Editor in the main checkout, which the first slot
-// seeds from; a stale Library there is refreshed before the first clone (#98).
+// seeds from, and opens that checkout's project once in a headless Editor before it writes
+// anything, which refreshes a stale Library (#98) and shows what Unity's first open of it changes,
+// which it refuses (settleProject; #311).
 var initCommand = command{
 	usage: "init [--slots N] [--json]",
 	setup: func(fs *flag.FlagSet) handler {
@@ -291,7 +295,7 @@ func initRepo(inv *invocation, n int) (any, []string, error) {
 	if err := checkBaseCommit(ctx, g, repo, r.Base, r.BaseSource); err != nil {
 		return nil, nil, err
 	}
-	refreshed, err := refreshLibrary(ctx, inv, g, repo, cfg)
+	refreshed, err := settleProject(ctx, inv, g, repo, cfg)
 	if err != nil {
 		return nil, refreshed, err
 	}
@@ -444,31 +448,97 @@ func checkEditorClosed(dir string, procs proc.Checker) error {
 	return nil
 }
 
-// refreshLibrary brings the main checkout's Library current before init writes anything to the
-// project: the first slot seeds from it, and every clone of a stale Library recompiles what the
-// seed never did (docs/contracts.md (g) Clone recipe, steps 0 and 1). A stale Library is refreshed
-// with a headless Editor, as the recipe refreshes a stale seed, and checked again (#98); one the
-// refresh does not bring current is refused, as #49 refused every stale Library, saying how to
-// bring it current by hand. It returns the CLI's warnings.
-func refreshLibrary(ctx context.Context, inv *invocation, g git.Client, repo string,
+// settleProject opens the main checkout's Unity project once in a headless Editor before init
+// writes anything, as the clone recipe refreshes a stale seed ((g) step 1; #98), whether or not its
+// Library is stale (#311). The first slot seeds from the main checkout, and every clone of a stale
+// Library recompiles what the seed never did: a stale Library is refreshed this way and checked
+// again, and one the refresh does not bring current is refused, as #49 refused every stale Library,
+// saying how to bring it current by hand. And Unity's first open of a project, such as one just
+// made from a template, rewrites tracked files and adds new ones; the clone reverts them in each
+// slot, whose first Editor open makes them again, so that every slot an Editor opened is parked at
+// release. So init compares git status from before the open with after it, and refuses what the
+// open changed, naming it, for the user to commit before running init again. It returns the CLI's
+// warnings, without its warning that the project is not in the Hub's registry, which an open by
+// path always gives (#285).
+func settleProject(ctx context.Context, inv *invocation, g git.Client, repo string,
 	cfg config.Config) ([]string, error) {
 	const fix = "open the project in Unity, let it finish importing and compiling, quit it, " +
 		"then run upool init again"
 	dir := pool.ProjectIn(repo, cfg.Project.Value)
 	s, err := clone.CheckStaleness(ctx, g, dir)
-	if err != nil || !s.Stale() {
+	if err != nil {
 		return nil, err
 	}
-	warnings, err := seedRefresher(inv, cfg).Refresh(ctx, dir, false)
+	before, err := g.Status(ctx, repo)
 	if err != nil {
+		return nil, err
+	}
+	refresher := seedRefresher(inv, cfg)
+	if !s.Stale() {
+		refresher.Announce = "opening " + dir + " in a headless Editor first, to check that " +
+			"Unity's first open of it changes nothing git tracks"
+	}
+	launched, err := refresher.Refresh(ctx, dir, false)
+	var warnings []string
+	for _, w := range launched {
+		if !unity.NotInHubRegistry(w) {
+			warnings = append(warnings, w)
+		}
+	}
+	switch {
+	case err != nil && s.Stale():
 		return warnings, fmt.Errorf("the Library in %s is stale: %s, and refreshing it failed: "+
 			"%v: %s", dir, s.Reason(), err, fix)
+	case err != nil:
+		return warnings, fmt.Errorf("opening %s in a headless Editor to settle it failed: %v: %s",
+			dir, err, fix)
 	}
-	if s, err = clone.CheckStaleness(ctx, g, dir); err != nil || !s.Stale() {
+	if s, err = clone.CheckStaleness(ctx, g, dir); err != nil {
 		return warnings, err
 	}
-	return warnings, fmt.Errorf("the Library in %s is still stale after its refresh: %s: %s",
-		dir, s.Reason(), fix)
+	if s.Stale() {
+		return warnings, fmt.Errorf("the Library in %s is still stale after its refresh: %s: %s",
+			dir, s.Reason(), fix)
+	}
+	after, err := g.Status(ctx, repo)
+	if err != nil {
+		return warnings, err
+	}
+	if changed := newEntries(before, after); len(changed) > 0 {
+		return warnings, fmt.Errorf("opening %s in Unity changed what git tracks, which every "+
+			"slot's first Editor open would change again, so that its release parks it: %s: "+
+			"commit those changes, or ignore what Unity regenerates, then run upool init again",
+			dir, describeEntries(changed))
+	}
+	return warnings, nil
+}
+
+// newEntries returns the entries of after, git status's after an open, that before did not have,
+// path and status alike: what the open changed. A file the open changed again, having been changed
+// already, is not among them.
+func newEntries(before, after []git.StatusEntry) []git.StatusEntry {
+	var changed []git.StatusEntry
+	for _, e := range after {
+		if !slices.Contains(before, e) {
+			changed = append(changed, e)
+		}
+	}
+	return changed
+}
+
+// describeEntries names entries as git status --short does, the first few of them, and how many
+// more there are.
+func describeEntries(entries []git.StatusEntry) string {
+	const most = 5
+	var names []string
+	for i, e := range entries {
+		if i == most {
+			names = append(names, fmt.Sprintf("and %d more", len(entries)-most))
+			break
+		}
+		names = append(names, strings.TrimSpace(e.XY)+" "+e.Path)
+	}
+	return strings.Join(names, ", ")
 }
 
 // resolveBase returns the pool's base and where it came from: the configured base if a layer set

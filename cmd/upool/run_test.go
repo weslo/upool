@@ -167,6 +167,23 @@ echo hello`)
 	}
 }
 
+// upool run takes a slot as take does, a needs-reset one included when none is ready: it resets
+// it and runs the command there (A5; #310).
+func TestRunResetsANeedsResetSlotWhenNoneIsReady(t *testing.T) {
+	p := newHarnessPool(t)
+	p.update(t, func(pl *pool.Pool) {
+		pl.Slots[0].State, pl.Slots[0].Lease = pool.StateLeased, &pool.Lease{LeaseID: "id",
+			Holder: "bob", AcquiredAt: clock, Confirmed: true, Lane: "script"}
+		pl.Slots[1].State = pool.StateNeedsReset
+	})
+	r := runSh(t, p, "feature", "pwd -P")
+	if r.code != output.ExitOK || r.stdout != p.slot("slot-2")+"\n" ||
+		!strings.Contains(r.stderr, "reset slot-2, which needed a reset") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 0, slot-2's path and the reset", r.code,
+			r.stdout, r.stderr)
+	}
+}
+
 // The acceptance test of #70, its second half: a command that leaves an untracked file leaves the
 // slot parked, the file kept, and --json reports it.
 func TestRunParksTheSlotTheCommandLeftDirty(t *testing.T) {
