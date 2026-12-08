@@ -113,16 +113,17 @@ column is A28's, from the second M2 gate run on desktop app 3.1623.0; "the clean
 lines. A later build deleted the slot's directory on a session-tool archive (the rules above),
 and nothing on the machine said whether the remove hook ran. upool now logs each hook run in the
 pool's hook log ((e), "The hook log"), and [manual-gates/M7.md](manual-gates/M7.md) check 7
-archives a clean and a dirty slot each way on the current build: it records which ran the hook, in
-what order to the directory's removal and with what outcome, and names each new capture. Until it
-has run, the last column is pending, and so is A28's update (#278).
+archived a clean and a dirty slot each way on desktop app 18.35363.2, with Claude Code 2.1.335, on
+2026-12-07: the "Current build" column, with the hook log's outcome, the captures and
+`evidence/logs/desktop-archive-paths-main.log` (#278). On that build no archive deleted a slot's
+directory: each remove the app ran found the slot on disk.
 
 | Archive | Slot | Desktop app 3.1623.0 | Current build | Source |
 |---|---|---|---|---|
-| The Archive button (`LocalSessions.archive` in `main.log`) | clean | the cleanup, the remove hook run, the directory kept | pending (`hooks/desktop-archive-button-clean-remove.json`) | A28 |
-| The Archive button | dirty | the cleanup; the remove hook parked the slot with the file kept, and the app dropped its record | pending (`hooks/desktop-archive-button-dirty-remove.json`) | A28; `evidence/logs/desktop-dirty-archive-main.log` |
-| The app's session tool (`archive_session`) | clean | the cleanup and the remove hook, as the Archive button does | pending (`hooks/desktop-session-tool-clean-remove.json`) | A28; `evidence/logs/desktop-dirty-archive-main.log`, the archive after the resume |
-| The app's session tool | dirty | `Archived session` and nothing more: no remove hook, and the record kept | pending (`hooks/desktop-session-tool-dirty-remove.json`) | A28; `evidence/logs/desktop-dirty-archive-main.log` |
+| The Archive button (`LocalSessions.archive` in `main.log`) | clean | the cleanup, the remove hook run, the directory kept | the same: the remove hook ran in the second of `Removing worktree`, `needs-reset`, the directory kept (`hooks/desktop-archive-button-clean-remove.json`) | A28; M7 check 7 |
+| The Archive button | dirty | the cleanup; the remove hook parked the slot with the file kept, and the app dropped its record | the same, after the app asked to confirm archiving a session with uncommitted changes (`hooks/desktop-archive-button-dirty-remove.json`) | A28; `evidence/logs/desktop-dirty-archive-main.log`; M7 check 7 |
+| The app's session tool (`archive_session`) | clean | the cleanup and the remove hook, as the Archive button does | the same: the cleanup, with no `LocalSessions.archive`, and the remove hook's `needs-reset`, the directory kept (`hooks/desktop-session-tool-clean-remove.json`) | A28; `evidence/logs/desktop-dirty-archive-main.log`, the archive after the resume; M7 check 7 |
+| The app's session tool | dirty | `Archived session` and nothing more: no remove hook, and the record kept | the same: no hook log line and no capture; `doctor` warned as A50 has it, and the session unarchived and archived with the Archive button then parked the slot | A28; `evidence/logs/desktop-dirty-archive-main.log`; `evidence/logs/desktop-archive-paths-main.log` |
 
 ## (b) SessionStart and `CLAUDE_ENV_FILE`
 
@@ -1086,12 +1087,12 @@ Raised while an M2 issue was built, rather than filed by Stage 2.
   Amended by A50: the reclaim now leaves such a slot leased while the app's record names it, and
   `doctor` names its worktree and says how to free it.
 
-  Pending a re-capture (#278): this answer rests on desktop app 3.1623.0, and in the desktop app
-  running Claude Code 2.1.317 the session tool deleted the slots it archived (2.1.305 was the
-  machine's `claude` CLI, the version `doctor` checks), with nothing to say whether the remove
-  hook ran ((a), WorktreeRemove rules). upool now logs each hook run ((e), "The hook log"), and
-  `manual-gates/M7.md` check 7 archives a clean and a dirty slot each way on the current build;
-  its result fills in (a), "Archive paths", and updates this answer.
+  Re-captured for #278 (2026-12-07, M7 check 7, desktop app 18.35363.2 with Claude Code 2.1.335):
+  the answer holds on the current build. The Archive button runs the remove hook, clean or dirty,
+  after asking to confirm a dirty archive; the session tool runs it for a clean slot and not for a
+  dirty one, whose record the app keeps; and no archive deleted a slot's directory, though the
+  desktop app running Claude Code 2.1.317 had ((a), WorktreeRemove rules). The hook log now says
+  which archive ran the hook ((e), "The hook log"; (a), "Archive paths").
 
 ### Decided for M3
 

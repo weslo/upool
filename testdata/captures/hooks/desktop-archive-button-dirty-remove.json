@@ -1,0 +1,7 @@
+{
+  "session_id": "98feb688-a2d5-4ef6-ba05-a981e79d414e",
+  "transcript_path": "",
+  "cwd": "${repo}",
+  "hook_event_name": "WorktreeRemove",
+  "worktree_path": "${repo}/.claude/worktrees/slot-2"
+}

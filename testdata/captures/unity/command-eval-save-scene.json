@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "command": "command eval",
+  "data": {
+    "command": "eval",
+    "parameters": {
+      "code": "UnityEngine.SceneManagement.Scene s = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(@\"Assets/Gate.unity\"); if (!s.IsValid()) { return \"not open\"; } return UnityEditor.SceneManagement.EditorSceneManager.SaveScene(s) ? \"saved\" : \"not saved\";"
+    },
+    "result": "saved",
+    "target": {
+      "host": "127.0.0.1",
+      "port": 7800,
+      "projectPath": "${cwd}"
+    }
+  },
+  "errors": [],
+  "warnings": []
+}

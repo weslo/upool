@@ -1,0 +1,54 @@
+# ~/Library/Logs/Claude/main.log, the worktree and archive lines from step 2 on
+2026-12-07 18:30:14 [info] Creating worktree for session local_f5d45f0a-5c32-46bb-962c-ffdb7434d816 from ${repo}
+2026-12-07 18:30:15 [info] Skipped per-machine config overlay for hook-based worktree "bash-pwd-command-bf75a3" — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:30:15 [info] Created hook-based worktree "bash-pwd-command-bf75a3" at ${repo}/.claude/worktrees/slot-2
+2026-12-07 18:30:15 [info] Skipped auto-trust for hook-based worktree at ${repo}/.claude/worktrees/slot-2 — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:30:24 [info] LocalSessions.archive: sessionId=local_f5d45f0a-5c32-46bb-962c-ffdb7434d816
+2026-12-07 18:30:24 [info] Archived session local_f5d45f0a-5c32-46bb-962c-ffdb7434d816
+2026-12-07 18:30:24 [info] Cleaning up worktree bash-pwd-command-bf75a3 for session local_f5d45f0a-5c32-46bb-962c-ffdb7434d816
+2026-12-07 18:30:24 [info] Removing worktree "bash-pwd-command-bf75a3" (leased by local_f5d45f0a-5c32-46bb-962c-ffdb7434d816): ${repo}/.claude/worktrees/slot-2
+2026-12-07 18:30:25 [info] Removed hook-based worktree "bash-pwd-command-bf75a3"
+2026-12-07 18:33:30 [info] Creating worktree for session local_98feb688-a2d5-4ef6-ba05-a981e79d414e from ${repo}
+2026-12-07 18:33:31 [info] Skipped per-machine config overlay for hook-based worktree "create-m7-dirty-txt-38e9fd" — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:33:31 [info] Created hook-based worktree "create-m7-dirty-txt-38e9fd" at ${repo}/.claude/worktrees/slot-2
+2026-12-07 18:33:31 [info] Skipped auto-trust for hook-based worktree at ${repo}/.claude/worktrees/slot-2 — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:35:22 [info] LocalSessions.archive: sessionId=local_98feb688-a2d5-4ef6-ba05-a981e79d414e
+2026-12-07 18:35:22 [info] Archived session local_98feb688-a2d5-4ef6-ba05-a981e79d414e
+2026-12-07 18:35:22 [info] Cleaning up worktree create-m7-dirty-txt-38e9fd for session local_98feb688-a2d5-4ef6-ba05-a981e79d414e
+2026-12-07 18:35:22 [info] Removing worktree "create-m7-dirty-txt-38e9fd" (leased by local_98feb688-a2d5-4ef6-ba05-a981e79d414e): ${repo}/.claude/worktrees/slot-2
+2026-12-07 18:35:22 [info] Removed hook-based worktree "create-m7-dirty-txt-38e9fd"
+2026-12-07 18:41:56 [info] Creating worktree for session local_7020009a-246b-4acd-969c-e557de0b94e6 from ${repo}
+2026-12-07 18:41:57 [info] Skipped per-machine config overlay for hook-based worktree "bash-pwd-command-1ef294" — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:41:57 [info] Created hook-based worktree "bash-pwd-command-1ef294" at ${repo}/.claude/worktrees/slot-3
+2026-12-07 18:41:57 [info] Skipped auto-trust for hook-based worktree at ${repo}/.claude/worktrees/slot-3 — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:42:14 [info] Archived session local_7020009a-246b-4acd-969c-e557de0b94e6
+2026-12-07 18:42:14 [info] Cleaning up worktree bash-pwd-command-1ef294 for session local_7020009a-246b-4acd-969c-e557de0b94e6
+2026-12-07 18:42:14 [info] Removing worktree "bash-pwd-command-1ef294" (leased by local_7020009a-246b-4acd-969c-e557de0b94e6): ${repo}/.claude/worktrees/slot-3
+2026-12-07 18:42:14 [info] Removed hook-based worktree "bash-pwd-command-1ef294"
+2026-12-07 18:42:51 [info] Creating worktree for session local_fbca7709-c544-4dce-806c-8247c50a4d67 from ${repo}
+2026-12-07 18:42:52 [info] Skipped per-machine config overlay for hook-based worktree "create-m7-dirty-txt-142c78" — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:42:52 [info] Created hook-based worktree "create-m7-dirty-txt-142c78" at ${repo}/.claude/worktrees/slot-3
+2026-12-07 18:42:52 [info] Skipped auto-trust for hook-based worktree at ${repo}/.claude/worktrees/slot-3 — hook came from a repo-committed settings tier, or its path was selected from multi-line output (provenance not vouched)
+2026-12-07 18:43:45 [info] Archived session local_fbca7709-c544-4dce-806c-8247c50a4d67
+2026-12-07 19:05:40 [info] LocalSessions.archive: sessionId=local_fbca7709-c544-4dce-806c-8247c50a4d67
+2026-12-07 19:05:40 [info] Archived session local_fbca7709-c544-4dce-806c-8247c50a4d67
+2026-12-07 19:05:40 [info] Cleaning up worktree create-m7-dirty-txt-142c78 for session local_fbca7709-c544-4dce-806c-8247c50a4d67
+2026-12-07 19:05:40 [info] Removing worktree "create-m7-dirty-txt-142c78" (leased by local_fbca7709-c544-4dce-806c-8247c50a4d67): ${repo}/.claude/worktrees/slot-3
+2026-12-07 19:05:41 [info] Removed hook-based worktree "create-m7-dirty-txt-142c78"
+# the pool's hook log, its WorktreeCreate and WorktreeRemove lines from step 2 on (UTC)
+{"time":"2026-12-08T02:30:15.631794Z","pid":57995,"event":"WorktreeCreate","phase":"start","kind":"desktop session","path":"${repo}"}
+{"time":"2026-12-08T02:30:15.650796Z","pid":57995,"event":"WorktreeCreate","phase":"end","kind":"desktop session","path":"${repo}","outcome":"slot","slot":"slot-2","worktree":"${repo}/.claude/worktrees/slot-2"}
+{"time":"2026-12-08T02:30:24.975267Z","pid":58337,"event":"WorktreeRemove","phase":"start","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-2"}
+{"time":"2026-12-08T02:30:25.022325Z","pid":58337,"event":"WorktreeRemove","phase":"end","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-2","outcome":"needs-reset","slot":"slot-2"}
+{"time":"2026-12-08T02:33:31.446376Z","pid":59908,"event":"WorktreeCreate","phase":"start","kind":"desktop session","path":"${repo}"}
+{"time":"2026-12-08T02:33:31.466647Z","pid":59908,"event":"WorktreeCreate","phase":"end","kind":"desktop session","path":"${repo}","outcome":"slot","slot":"slot-2","worktree":"${repo}/.claude/worktrees/slot-2"}
+{"time":"2026-12-08T02:35:22.802469Z","pid":61187,"event":"WorktreeRemove","phase":"start","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-2"}
+{"time":"2026-12-08T02:35:22.848471Z","pid":61187,"event":"WorktreeRemove","phase":"end","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-2","outcome":"parked","slot":"slot-2"}
+{"time":"2026-12-08T02:41:57.467702Z","pid":62765,"event":"WorktreeCreate","phase":"start","kind":"desktop session","path":"${repo}"}
+{"time":"2026-12-08T02:41:57.487598Z","pid":62765,"event":"WorktreeCreate","phase":"end","kind":"desktop session","path":"${repo}","outcome":"slot","slot":"slot-3","worktree":"${repo}/.claude/worktrees/slot-3"}
+{"time":"2026-12-08T02:42:14.654784Z","pid":63172,"event":"WorktreeRemove","phase":"start","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-3"}
+{"time":"2026-12-08T02:42:14.691669Z","pid":63172,"event":"WorktreeRemove","phase":"end","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-3","outcome":"needs-reset","slot":"slot-3"}
+{"time":"2026-12-08T02:42:52.226529Z","pid":63585,"event":"WorktreeCreate","phase":"start","kind":"desktop session","path":"${repo}"}
+{"time":"2026-12-08T02:42:52.247862Z","pid":63585,"event":"WorktreeCreate","phase":"end","kind":"desktop session","path":"${repo}","outcome":"slot","slot":"slot-3","worktree":"${repo}/.claude/worktrees/slot-3"}
+{"time":"2026-12-08T03:05:41.035444Z","pid":66404,"event":"WorktreeRemove","phase":"start","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-3"}
+{"time":"2026-12-08T03:05:41.070318Z","pid":66404,"event":"WorktreeRemove","phase":"end","kind":"desktop session","path":"${repo}/.claude/worktrees/slot-3","outcome":"parked","slot":"slot-3"}

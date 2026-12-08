@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "command": "command eval",
+  "data": {
+    "command": "eval",
+    "parameters": {
+      "code": "System.Text.StringBuilder b = new System.Text.StringBuilder(); for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++) { UnityEngine.SceneManagement.Scene s = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i); b.Append(s.isDirty ? \"1\" : \"0\").Append(\"\\t\").Append(s.path).Append(\"\\n\"); } return b.ToString();"
+    },
+    "result": "1\tAssets/Gate.unity\n0\t\n",
+    "target": {
+      "host": "127.0.0.1",
+      "port": 7800,
+      "projectPath": "${cwd}"
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
