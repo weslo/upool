@@ -75,22 +75,6 @@ func runAt(t *testing.T, e *testenv.Env, dir string, now func() time.Time,
 	return newResult(code, out.String(), errOut.String())
 }
 
-// initIn runs `upool init args…` in dir with the process table of the headless Editor init opens
-// to settle the project, capturedPID, running until its close (#311). Unless the test put a unity
-// of its own on PATH, the fake stands in for that Editor for the run alone, answering
-// settleReplies.
-func initIn(t *testing.T, e *testenv.Env, dir string, args ...string) result {
-	t.Helper()
-	path := e.Getenv("PATH")
-	if !onPath(path, "unity") {
-		u := fake.Install(t, settleReplies(e)...)
-		e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+path)
-		defer e.Setenv("PATH", path)
-	}
-	return runProcs(t, e, dir, newRewarmProcs(1, nil), func() time.Time { return clock },
-		append([]string{"init"}, args...)...)
-}
-
 // settleReplies are the fake's replies to init's settling open of e's project, which changes
 // nothing: `unity open` headless, `status --until-ready` and close, then the cache keys a clone
 // compares across its checkout, the same each time, for as many clones as a test makes.
@@ -108,16 +92,6 @@ func settleReplies(e *testenv.Env) []fake.Reply {
 func settleLine(dir string) string {
 	return "upool: opening " + dir + " in a headless Editor first, to check that Unity's first " +
 		"open of it changes nothing git tracks\n"
-}
-
-// onPath reports whether a file named name is in one of path's directories.
-func onPath(path, name string) bool {
-	for _, dir := range filepath.SplitList(path) {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // readFile returns name, relative to e's repository, or "" if it does not exist.

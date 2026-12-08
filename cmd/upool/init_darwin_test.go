@@ -44,6 +44,32 @@ func mustInit(t *testing.T, e *testenv.Env, args ...string) result {
 	return r
 }
 
+// initIn runs `upool init args…` in dir with the process table of the headless Editor init opens
+// to settle the project, capturedPID, running until its close (#311). Unless the test put a unity
+// of its own on PATH, the fake stands in for that Editor for the run alone, answering
+// settleReplies.
+func initIn(t *testing.T, e *testenv.Env, dir string, args ...string) result {
+	t.Helper()
+	path := e.Getenv("PATH")
+	if !onPath(path, "unity") {
+		u := fake.Install(t, settleReplies(e)...)
+		e.Setenv("PATH", u.Dir()+string(os.PathListSeparator)+path)
+		defer e.Setenv("PATH", path)
+	}
+	return runProcs(t, e, dir, newRewarmProcs(1, nil), func() time.Time { return clock },
+		append([]string{"init"}, args...)...)
+}
+
+// onPath reports whether a file named name is in one of path's directories.
+func onPath(path, name string) bool {
+	for _, dir := range filepath.SplitList(path) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // pathUpool is the upool newInitEnv puts at the end of e's PATH, the path init registers the hooks
 // to run upool by.
 func pathUpool(e *testenv.Env) string {
