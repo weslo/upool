@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
 ### Changed
 
 - `upool init` opens the project once in a headless Editor before it writes anything, whether or

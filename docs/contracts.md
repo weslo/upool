@@ -1766,9 +1766,14 @@ Answered on 2026-10-21, before M3's build began; questions 2, 12, 34 and 35 once
   - **What it says:** on stderr, as the open starts, `opening <project> in a headless Editor first,
     to check that Unity's first open of it changes nothing git tracks`, or the stale Library's
     line; the CLI's Hub-registry warning, which an open by path gives, is dropped (#285).
-  - **Unverified,** and the next gate's to check on a real Editor: that the open shows the same
-    rewrites as a slot's first open, so that a project committed after it no longer parks its
-    slots.
+  - **Checked on a real Editor** (2026-12-09, Editor 6000.4.11f1, Pipeline 1.0.1): on a project
+    made from `com.unity.template.urp-blank` and committed at once, `init` refused, naming
+    `Assets/Settings/PC_RPAsset.asset`, `Packages/packages-lock.json` and
+    `ProjectSettings/URPProjectSettings.asset`, the three files the M7 gate's slots had been
+    parked over. Committed, `init` passed; slot-1, opened headless and then with its window,
+    stayed clean, and `release` returned it to `ready`. The same day, `take` at `max_slots` 1
+    reset and handed out a `needs-reset` slot that upool's own hooks, fed the desktop app's
+    captured create, start and remove, had left (#310).
 
 ### Other open questions
 
