@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The second benchmark record, `docs/benchmarks/2026-12-17-three-sessions-shared-note.md`: three
+  sessions on the first run's project and machine, all three editing one guidance note and two
+  depending on a third's prefabs, run on 0.8.0. None of the first run's eleven items recurred as
+  friction; it records a headless Editor at twice its charge under heavy work, and a merge whose
+  local branch deletion deleted a slot.
+
 ## [0.8.0] - 2026-12-09
 
 ### Changed
